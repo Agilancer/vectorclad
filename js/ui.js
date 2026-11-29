@@ -431,11 +431,11 @@ export class Hangar {
     pre.appendChild(pc);
     b.appendChild(pre);
 
-    // Paint (the heavy frame wears its own black, ivory and gold)
+    // Paint (only the Vanguard takes the paint schemes)
     if (F && !F.paint) {
       const paint = section('Frame paint', 'Fixed finish');
       const note = div('slot-desc');
-      note.textContent = `The ${F.code} ${F.name} wears its own black, ivory and gold armor; paint schemes apply to the FS-07A.`;
+      note.textContent = `The ${F.code} ${F.name} wears its own finish; paint schemes apply to the FS-07A.`;
       paint.appendChild(note);
       b.appendChild(paint);
     } else {

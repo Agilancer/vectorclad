@@ -1,4 +1,5 @@
 import * as THREE from './three.js';
+import { loadTripoModel, refFrames, toJoint, skinToRig } from '../assets/tripo-frames/tripo-rig.js';
 import { buildWeaponModel } from './weapons.js';
 
 // ---------------------------------------------------------------------------
@@ -70,7 +71,94 @@ function buildGrapple(A) {
   return g;
 }
 
+// The pilot's suit: assets/tripo-frames/pilot.glb, a black armored exosuit prepared by tools/tripo/build_tripo.py.
+// Loaded at boot by loadPilotModel(); without it the pilot is the block figure below.
+let SUIT = null;
+export async function loadPilotModel() {
+  try {
+    SUIT = await loadTripoModel('pilot');
+    // Lift the black suit off dark streets, and let its red lines carry
+    SUIT.material.color.setRGB(1.9, 1.75, 1.75);
+    SUIT.material.envMapIntensity = 1.5;
+    return true;
+  } catch (e) { console.warn('Pilot: could not load pilot.glb', e); return false; }
+}
+
+/**
+ * The suit skinned to the same joints the block figure has (hips, torso, head, shoulder, elbow, hand, hip,
+ * knee), so animate() below drives either. Meters, feet at y = 0, facing +z.
+ */
+function buildSuit(model, A, gunModel) {
+  const K = HEIGHT / (model.maxY - model.minY);
+  const { J, at, hang, reach } = refFrames(model, K);
+  const ground = model.minY * K;
+  const root = new THREE.Group(), hips = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group();
+  const hipY = J('pelvis').y - ground;
+  hips.position.y = hipY;
+  root.add(hips);
+  torso.position.copy(J('waist')).sub(J('pelvis'));
+  hips.add(torso);
+  head.position.copy(J('head')).sub(J('waist'));
+  torso.add(head);
+  const rt = at(J('waist'));
+  const bind = { pelvis: { obj: hips, ref: at(J('pelvis')) }, waist: { obj: torso, ref: rt }, chest: { obj: torso, ref: rt }, head: { obj: head, ref: at(J('head')) } };
+  const arms = [], legs = [];
+  let palm = 0.1, forearm = 0.3;
+  for (const s of [-1, 1]) {
+    const k = s > 0 ? 'L' : 'R';
+    const shP = J('shoulder_' + k), elP = J('elbow_' + k), handP = J('hand_' + k), fingers = J('fingers_' + k);
+    const rs = at(shP, reach(shP, elP)), re = at(elP, reach(elP, handP)), rh = at(handP, reach(handP, fingers));
+    const sh = new THREE.Group(), el = new THREE.Group(), hand = new THREE.Group();
+    sh.position.copy(shP).sub(J('waist'));
+    torso.add(sh);
+    el.position.copy(toJoint(rs, elP));
+    sh.add(el);
+    hand.position.copy(toJoint(re, handP));
+    el.add(hand);
+    palm = handP.distanceTo(fingers); forearm = elP.distanceTo(handP);
+    bind['shoulder_' + k] = { obj: sh, ref: rs };
+    bind['elbow_' + k] = { obj: el, ref: re };
+    bind['hand_' + k] = bind['fingers_' + k] = bind['thumb_' + k] = { obj: hand, ref: rh };
+    if (s > 0) el.add(buildGrapple(A));
+    arms.push({ sh, el, hand });
+    const hipP = J('hip_' + k), kneeP = J('knee_' + k), ankleP = J('ankle_' + k);
+    const rhip = at(hipP, hang(hipP, kneeP)), rk = at(kneeP, hang(kneeP, ankleP));
+    const hip = new THREE.Group(), knee = new THREE.Group(), ankle = new THREE.Group();
+    hip.position.copy(hipP).sub(J('pelvis'));
+    hips.add(hip);
+    knee.position.copy(toJoint(rhip, kneeP));
+    hip.add(knee);
+    ankle.position.copy(toJoint(rk, ankleP));
+    ankle.quaternion.setFromRotationMatrix(rk).invert();
+    ankle.userData.rest = ankle.quaternion.clone();
+    knee.add(ankle);
+    bind['hip_' + k] = { obj: hip, ref: rhip };
+    bind['knee_' + k] = { obj: knee, ref: rk };
+    bind['ankle_' + k] = { obj: ankle, ref: at(ankleP) };
+    legs.push({ hip, knee, ankle });
+  }
+  const nozzles = ['R', 'L'].map((k) => {
+    const o = new THREE.Object3D();
+    o.position.copy(J('thr_main_' + k)).sub(J('waist'));
+    torso.add(o);
+    return o;
+  });
+  // The rifle in the right hand, along the forearm (-y) with its top toward the back of the hand
+  const gun = gunModel.group;
+  gun.scale.setScalar(0.62 / 4.5);
+  gun.rotation.x = Math.PI / 2;
+  gun.position.set(0, -palm * 0.6, 0.04);
+  arms[1].hand.add(gun);
+  const hookTip = new THREE.Object3D();
+  hookTip.position.set(0.07, -forearm - 0.14, 0);
+  arms[1].el.add(hookTip);
+  root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  skinToRig(model, root, K, bind, { outline: 0.0028 });
+  return { root, hips, torso, head, arms, legs, nozzles, gun: gunModel, hookTip, hipY };
+}
+
 function buildPilot(A, gunModel) {
+  if (SUIT) return buildSuit(SUIT, A, gunModel);
   const root = new THREE.Group();
   const hips = new THREE.Group();
   hips.position.y = 0.95;
@@ -603,7 +691,9 @@ export class Pilot {
         L.knee.rotation.x = damp(L.knee.rotation.x, i ? 0.9 : 0.4, 6, dt);
       }
     }
-    B.hips.position.y = 0.95 + Math.abs(Math.cos(this.phase)) * 0.04 * k;
+    B.hips.position.y = (B.hipY ?? 0.95) + Math.abs(Math.cos(this.phase)) * 0.04 * k;
+    // The suit's feet stay near level instead of swinging with the shins
+    for (const L of B.legs) if (L.ankle) L.ankle.quaternion.copy(L.ankle.userData.rest).premultiply(_q.setFromAxisAngle(_c.set(1, 0, 0), -(L.hip.rotation.x + L.knee.rotation.x) * 0.8));
     B.torso.rotation.x = P.dashing ? 0.25 : 0.05 * k;
     B.head.rotation.x = -aimPitch * 0.5;
     // Rifle arm up along the aim, the other steadying it, or reaching for the rope
