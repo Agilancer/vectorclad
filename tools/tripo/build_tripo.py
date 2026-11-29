@@ -9,8 +9,10 @@
 #   2. the bare arms are cut from the shoulder boxes and capped, so an arm can hang from inside its box while the
 #      box stays with the chest (the models are T-posed with the two fused), and the backpack is bound to the chest;
 #   3. the weights are hardened, so armor stays rigid and only a narrow band at each joint flexes;
-#   4. marker bones are added for the thrusters and the weapon mounts, found on the mesh;
-#   5. textures are resized (base color 2K, normal and roughness/metal 1K) and saved as JPEG in the GLB.
+#   4. marker bones are added for the thrusters and the weapon mounts, found on the mesh, and a small rocket cone
+#      is modeled at every back and calf thruster, so each plume leaves a nozzle (the Viridian also gets fin flares);
+#   5. textures are resized (base color 2K, normal and roughness/metal 1K) and saved as JPEG in the GLB; the pilot
+#      also gets an emissive map of its red piping and visor.
 # js/tripoRig.js binds the result to the rig by joint name.
 import bpy, bmesh, os, math
 import numpy as np
@@ -61,15 +63,19 @@ ARM = ('shoulder', 'elbow', 'hand', 'fingers', 'thumb')
 #           (pods, pylons, wings) rides the chest.
 #   harden  weights are raised to this power and renormalized: armor stays rigid, a narrow band at each joint flexes.
 #   main    main thruster (position, exhaust direction) where the model has real nozzles; otherwise found on the back.
+#   drop    how far below the waist the backpack's parts hang (wings, pods): they are followed down from the back
+#           and bound to the chest whole, or their lower halves would swing with the hips.
+#   w       weight class, 0 light to 1 heavy (the same number as in tripo-mech.js): it sizes the rocket cones.
+#   fins    add the fin flares (FINS below).
 PARAMS = {
   'pilot':      dict(harden=1.6),
-  'blackheavy': dict(xp=0.255, xc=0.200, back=0.085, harden=4, main=((0.185, 0.165, 0.69), (0, 0.8, -1))),
-  'blueheavy':  dict(xp=0.245, xc=0.195, back=0.075, harden=4),
-  'bluemed':    dict(xp=0.245, xc=0.195, back=0.075, harden=4),
-  'gold':       dict(xp=0.200, xc=0.155, back=0.085, harden=4),
-  'green':      dict(xp=0.225, xc=0.175, back=0.055, harden=4),
-  'purple':     dict(xp=0.225, xc=0.175, back=0.065, harden=4),
-  'white':      dict(xp=0.185, xc=0.145, back=0.085, harden=4),
+  'blackheavy': dict(xp=0.255, xc=0.200, back=0.085, harden=4, w=1, drop=0.16, main=((0.185, 0.165, 0.69), (0.1, 1, -0.6))),
+  'blueheavy':  dict(xp=0.245, xc=0.195, back=0.075, harden=4, w=1),
+  'bluemed':    dict(xp=0.245, xc=0.195, back=0.075, harden=4, w=0.5),
+  'gold':       dict(xp=0.200, xc=0.155, back=0.085, harden=4, w=0),
+  'green':      dict(xp=0.225, xc=0.175, back=0.055, harden=4, w=0, drop=0.32, fins=True),
+  'purple':     dict(xp=0.225, xc=0.175, back=0.065, harden=4, w=0.15),
+  'white':      dict(xp=0.185, xc=0.145, back=0.085, harden=4, w=0.7),
 }
 
 
@@ -186,14 +192,68 @@ def cut_arms(bm, P, zc, yb):
     caps.append((fill(loop(1, 0)[1], -sx), 'arm', sx))
     # the box's end becomes a hub: a painted collar, a ring stepped out from it and a boss in the box's own darker shades, where the arm's axle sits
     v0, _ = loop(1, 0)
-    v1, _ = loop(0.66, 0.004)
-    v2, _ = loop(0.66, 0.012)
-    v3, _ = loop(0.36, 0.012)
-    v4, e4 = loop(0.36, 0.02)
+    v1, _ = loop(0.7, 0.003)
+    v2, _ = loop(0.7, 0.008)
+    v3, _ = loop(0.4, 0.008)
+    v4, e4 = loop(0.4, 0.012)
     caps.append((band(v0, v1, sx), 'collar', sx))
     caps.append((band(v1, v2, sx) + band(v2, v3, sx), 'hub', sx))
     caps.append((band(v3, v4, sx) + fill(e4, sx), 'box', sx))
   return caps
+
+
+def solid(bm, dl, uv, group, rings=None, outline=None, thick=None, taper=None, uv_at=None):
+  """
+  A closed part bound whole to one joint. Either `rings` (lists of points, joined ring to ring and capped at both
+  ends) or a flat `outline` given thickness `thick` (a vector, scaled per point by `taper`, so a blade thins to its edge). uv_at(face, point) -> its UV. Returns the faces.
+  """
+  faces = []
+  if outline:
+    taper = taper or [1] * len(outline)
+    a = [bm.verts.new(p + thick * 0.5 * k) for p, k in zip(outline, taper)]
+    b = [bm.verts.new(p - thick * 0.5 * k) for p, k in zip(outline, taper)]
+    n = len(outline)
+    faces += [bm.faces.new(a), bm.faces.new(b[::-1])]
+    faces += [bm.faces.new((a[i], b[i], b[(i + 1) % n], a[(i + 1) % n])) for i in range(n)]
+  else:
+    vs = [[bm.verts.new(p) for p in ring] for ring in rings]
+    n = len(vs[0])
+    for r0, r1 in zip(vs, vs[1:]):
+      faces += [bm.faces.new((r0[i], r0[(i + 1) % n], r1[(i + 1) % n], r1[i])) for i in range(n)]
+    faces += [bm.faces.new(vs[0][::-1]), bm.faces.new(vs[-1])]
+  bmesh.ops.recalc_face_normals(bm, faces=faces)
+  for i, f in enumerate(faces):
+    f.smooth = False
+    for l in f.loops:
+      l[uv].uv = uv_at(i, l.vert.co)
+      l.vert[dl].clear()
+      l.vert[dl][group] = 1.0
+  return faces
+
+
+def cone(bm, dl, uv, group, at, direction, length, radius, metal, dark, n=10):
+  """A rocket cone: a bell flaring from a throat at `at` to its mouth `length` along `direction`, hollow and dark inside."""
+  d = Vector(direction).normalized()
+  u = d.orthogonal().normalized(); v = d.cross(u)
+  ring = lambda dist, r: [Vector(at) + d * dist + (u * math.cos(6.2832 * i / n) + v * math.sin(6.2832 * i / n)) * r for i in range(n)]
+  L, R = length, radius
+  rings = [ring(-0.15 * L, 0.62 * R), ring(0.08 * L, 0.5 * R), ring(0.55 * L, 0.84 * R), ring(L, R),   # collar, throat, bell, lip
+           ring(L, 0.86 * R), ring(0.3 * L, 0.42 * R)]                                               # and back down the inside
+  # (rings 0-3 are the outside: three bands of n faces; then the lip, the inside wall and the two end caps)
+  return solid(bm, dl, uv, group, rings=rings, uv_at=lambda i, p_: metal if i < 3 * n else dark)
+
+
+# The Viridian's fin flares, in Blender's frame for the left side (mirrored for the right): (joint, plane normal,
+# thickness at the root, anchor, outline). Each outline point is (x, y, z, share of the thickness there) from an
+# anchor measured on the mesh (`anchors` in build()), so a blade is thick where it meets the armor and thin at its tip.
+FINS = [
+  # a blade off the back of each calf, swept up and back
+  ('knee', (1, 0, 0), 0.016, 'calf', [(0, -0.012, 0.04, 1), (0, 0.022, 0.054, 0.6), (0, 0.062, 0.078, 0.15), (0, 0.034, 0.016, 0.5), (0, 0.018, -0.032, 0.7), (0, -0.012, -0.042, 1)]),
+  # a blade along the top of each forearm (the outer side once the arm hangs), raked back toward the elbow
+  ('elbow', (0, 1, 0), 0.014, 'forearm', [(0.03, 0, -0.008, 1), (0.092, 0, -0.008, 1), (0.074, 0, 0.014, 0.6), (0.022, 0, 0.034, 0.4), (-0.024, 0, 0.05, 0.15), (0.004, 0, 0.018, 0.8)]),
+  # a stabilizer either side of the main jets, raked down and back from the pack
+  ('chest', (1, 0, 0), 0.014, 'pack', [(0, -0.014, 0.035, 1), (0, 0.03, 0.03, 0.8), (0, 0.105, -0.07, 0.15), (0, 0.092, -0.088, 0.15), (0, 0.03, -0.045, 0.8), (0, -0.014, -0.03, 1)]),
+]
 
 
 def build(key, x=0.0):
@@ -235,8 +295,8 @@ def build(key, x=0.0):
     near = [tuple(l[uv].uv) for f in bm.faces if f not in capped for l in f.loops
             if P['xp'] - 0.03 < abs(l.vert.co.x) < P['xp'] - 0.002 and l.vert.co.z > zc and l.vert.co.y < yb]
     auv = armor_texel(lum, near)
-    huv = armor_texel(lum, near, 0.45)   # a shade under the box's paint
-    buv = armor_texel(lum, near, 0.2)    # its shadowed metal, for the boss
+    huv = armor_texel(lum, near, 0.5)    # a shade under the box's paint
+    buv = armor_texel(lum, near, 0.38)   # and one under that, for the boss
     for fs, kind, sx in caps:
       for f in fs:
         for l in f.loops:
@@ -245,6 +305,21 @@ def build(key, x=0.0):
     for f in bm.faces:
       c = f.calc_center_median()
       if abs(c.x) > P['xp'] and c.z > zc and c.y < yb: arm_verts.update(f.verts)
+  # The backpack: everything behind the arms above the waist, followed down through the mesh to the ends of
+  # whatever hangs from it (the mesh is split along its UV seams, so neighbours are also matched by position)
+  pack = set()
+  if cut:
+    pos = lambda v: (round(v.co.x, 5), round(v.co.y, 5), round(v.co.z, 5))
+    same = {}
+    for v in bm.verts: same.setdefault(pos(v), []).append(v)
+    pack = {v for v in bm.verts if v.co.z > zc and v.co.y > yb and v not in arm_verts and v not in cap_verts}
+    stack, low = list(pack), zc - P.get('drop', 0)
+    while stack:
+      v = stack.pop()
+      for n in [e.other_vert(v) for e in v.link_edges] + same[pos(v)]:
+        if n in pack or n in arm_verts or n in cap_verts: continue
+        if n.co.y > yb + 0.012 and n.co.z > low and abs(n.co.x) > 0.085:
+          pack.add(n); stack.append(n)
   hard = P.get('harden', 4)
   for v in bm.verts:
     s = 'L' if v.co.x > 0 else 'R'
@@ -264,7 +339,7 @@ def build(key, x=0.0):
       else:
         a = sum(x_ for j, x_ in w.items() if j.split('_')[0] in ARM)
         w = {j: x_ for j, x_ in w.items() if j.split('_')[0] not in ARM}
-        if v.co.z > zc and v.co.y > yb: w = {'chest': 1.0}                           # backpack
+        if v in pack: w = {'chest': 1.0}                                             # backpack
         elif v.co.z > head.z + 0.02 and abs(v.co.x) < 0.07: w = {'head': 1.0}        # crest and antennas
         elif a > 0: w['pauldron_' + s] = a                                            # the shoulder box
     tot = sum(x_ ** hard for x_ in w.values()) or 1.0
@@ -274,25 +349,65 @@ def build(key, x=0.0):
     if tot > 0:
       for j, x_ in w.items(): v[dl][new[j]] = x_ / tot
     else: v[dl][new['chest']] = 1.0
-  bm.to_mesh(mesh.data)
-  bm.free()
-  for g in list(mesh.vertex_groups)[:n_old]: mesh.vertex_groups.remove(g)
-
-  # where things are on the finished mesh, for the markers
-  co = [v.co for v in mesh.data.vertices]
+  # where things are on the mesh, for the markers
+  co = [v.co.copy() for v in bm.verts]
   def back_of(x0, z0, r=0.035):
     ys = [c.y for c in co if abs(abs(c.x) - x0) < r and abs(c.z - z0) < r]
     return max(ys) if ys else 0.0
   chest, knee, ankle = bone('Spine2'), bone('LeftLeg'), bone('LeftFoot')
   shin = knee.lerp(ankle, 0.5)
   markers = {
-    'thr_main': P.get('main') or ((0.07, back_of(0.07, chest.z - 0.03) - 0.01, chest.z - 0.03), (0, 0.45, -1)),
+    'thr_main': P.get('main') or ((0.07, back_of(0.07, chest.z - 0.03) - 0.01, chest.z - 0.03), (0.2, 0.45, -1)),
     'thr_vern': ((0.11, back_of(0.11, chest.z + 0.05) - 0.01, chest.z + 0.05), (0.25, 1, 0.05)),
     'thr_calf': ((shin.x, max([c.y for c in co if abs(c.x - shin.x) < 0.04 and abs(c.z - shin.z) < 0.03] or [shin.y]) - 0.012, shin.z), (0, 0.6, -0.8)),
     'thr_sole': ((ankle.x, ankle.y + 0.01, 0.012), (0, 0.15, -1)),
     'mount_back': ((0.1, back_of(0.1, chest.z + 0.05) - 0.055, chest.z + 0.06), (0, 0, 1)),
     'mount_leg': ((max([c.x for c in co if c.x > 0 and abs(c.z - shin.z) < 0.012 and abs(c.y - shin.y) < 0.03] or [shin.x]) - 0.03, shin.y, shin.z), (1, 0, 0)),
   }
+
+  if cut:
+    # Rocket cones at the back and calf thrusters, sized like the plumes the game lights there (tripo-mech.js:
+    # a plume starts 1.2 nozzle sizes out from its marker), in the model's own dark metal
+    sample = [tuple(l[uv].uv) for i, f in enumerate(bm.faces) if i % 5 == 0 and f not in capped for l in f.loops]
+    metal = armor_texel(lum, sample, 0.34)
+    big = 1 + 0.35 * P.get('w', 0)
+    for name, size, joint in (('thr_main', 0.44, 'chest'), ('thr_vern', 0.16, 'chest'), ('thr_calf', 0.1, 'knee')):
+      at, d = markers[name]
+      for sx in (1, -1):
+        g = new[joint if joint == 'chest' else f"{joint}_{'L' if sx > 0 else 'R'}"]
+        for off in ((-0.012, 0.012) if name == 'thr_calf' else (0,)):
+          cone(bm, dl, uv, g, (at[0] * sx + off, at[1], at[2]), (d[0] * sx, d[1], d[2]), 1.2 * size * big / 8.3,
+               (0.6 if name == 'thr_main' else 0.72) * size * big / 8.3, metal, duv)
+    if P.get('fins'):
+      # Fin flares, painted from the wings: a small patch of their texture is laid flat across each blade
+      wing = [tuple(l[uv].uv) for v in pack for l in v.link_loops] or sample
+      fuv = armor_texel(lum, wing, 0.8)
+      euv = armor_texel(lum, wing, 0.97)   # the wings' pale trim
+      el, hand = bone('LeftForeArm'), bone('LeftHand')
+      anchors = {
+        'calf': Vector((shin.x + 0.012, markers['thr_calf'][0][1] + 0.012, shin.z + 0.03)),
+        'forearm': Vector((el.x, el.y, el.z + max([c.z - el.z for c in co if el.x + 0.03 < c.x < el.x + 0.1 and abs(c.y - el.y) < 0.02] or [0.03]))),
+        'pack': Vector((0.045, back_of(0.045, chest.z - 0.03), chest.z - 0.03)),
+      }
+      for joint, normal, thick, anchor, outline in FINS:
+        for sx in (1, -1):
+          g = new[joint if joint == 'chest' else f"{joint}_{'L' if sx > 0 else 'R'}"]
+          pts = [Vector(((anchors[anchor].x + q[0]) * sx, anchors[anchor].y + q[1], anchors[anchor].z + q[2])) for q in outline]
+          taper = [q[3] for q in outline]
+          nrm = Vector(normal)
+          a_, b_ = nrm.orthogonal().normalized(), nrm.cross(nrm.orthogonal()).normalized()
+          solid(bm, dl, uv, g, outline=pts, thick=nrm * thick, taper=taper,
+                uv_at=lambda i, p_, o=pts[0]: (fuv[0] + (p_ - o).dot(a_) * 0.03, fuv[1] + (p_ - o).dot(b_) * 0.03))
+          # a pale edge strip round the blade's free edge, standing a little proud of it, like the wings' own trim
+          mid = sum(pts, Vector()) / len(pts)
+          free = [i for i, k in enumerate(taper) if k < 1]
+          rim = [pts[i] for i in free] + [pts[i].lerp(mid, 0.3) for i in reversed(free)]
+          rim_taper = [taper[i] + 0.3 for i in free] + [taper[i] + 0.45 for i in reversed(free)]
+          solid(bm, dl, uv, g, outline=rim, thick=nrm * thick, taper=rim_taper, uv_at=lambda i, p_: euv)
+
+  bm.to_mesh(mesh.data)
+  bm.free()
+  for g in list(mesh.vertex_groups)[:n_old]: mesh.vertex_groups.remove(g)
   if key == 'pilot': markers = {'thr_main': ((0.045, back_of(0.045, chest.z + 0.02) - 0.005, chest.z), (0, 0.2, -1))}
 
   # the bones: keep one per joint, drop the rest, add the shoulder boxes and the markers
@@ -340,7 +455,31 @@ def shrink_textures(mesh, key):
     img.name = f'{key}_{kind}'
     img.scale(size, size)
     n.image = img
+  if key == 'pilot': glow_lines(mat, key)
   return mat
+
+
+def glow_lines(mat, key):
+  """An emissive map for the pilot's suit: only what is painted red (its piping and visor) glows."""
+  nodes = mat.node_tree.nodes
+  color = bpy.data.images[f'{key}_color']
+  w, h = color.size
+  px = np.empty(w * h * 4, dtype=np.float32)
+  color.pixels.foreach_get(px)
+  px = px.reshape(h, w, 4)[::2, ::2]
+  red = np.clip((px[:, :, 0] - np.maximum(px[:, :, 1], px[:, :, 2]) - 0.06) * 4.0, 0, 1)
+  out = np.zeros((h // 2, w // 2, 4), dtype=np.float32)
+  out[:, :, 0] = red; out[:, :, 1] = red * 0.12; out[:, :, 2] = red * 0.1; out[:, :, 3] = 1
+  old = bpy.data.images.get(f'{key}_glow')
+  if old: bpy.data.images.remove(old)
+  img = bpy.data.images.new(f'{key}_glow', w // 2, h // 2)
+  img.pixels.foreach_set(out.ravel())
+  img.pack()
+  tex = nodes.new('ShaderNodeTexImage')
+  tex.image = img
+  bsdf = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+  mat.node_tree.links.new(tex.outputs['Color'], bsdf.inputs['Emission Color'])
+  bsdf.inputs['Emission Strength'].default_value = 1.0
 
 
 def export(key, arm, mesh):

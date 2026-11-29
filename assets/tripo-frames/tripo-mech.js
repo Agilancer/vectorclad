@@ -8,7 +8,7 @@ const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-ra
 
 /**
  * The seven Tripo frames. Each is one skinned model (<key>.glb, prepared in Blender by
- * tools/tripo/build_tripo.py) worn by the stock rig: the rig's joints, sockets, thrusters and
+ * tools/tripo/build_tripo.py, which also models a rocket cone at every back and calf thruster) worn by the stock rig: the rig's joints, sockets, thrusters and
  * Mech.animate() are kept, the rig's proportions are read off the model's own joints, and the model's
  * skin follows the rig (tripo-rig.js). So every stock motion drives them: the planted-foot gait, leg IK,
  * aiming, recoil, reload, the shield guard, jumps and dashes.
@@ -104,6 +104,7 @@ export class TripoMech extends Mech {
       const rh = at(hip, hang(hip, knee)), rk = at(knee, hang(knee, ankle)), ra = at(ankle);
       L.hip.position.copy(hip).sub(J('pelvis'));
       L.mount.position.copy(toJoint(rk, J('mount_leg_' + k)));
+      L.mount.scale.setScalar(0.72 + 0.28 * def.weight);   // leg pods sized to the shin they hang on
       bind['hip_' + k] = { obj: L.hip, ref: rh };
       bind['knee_' + k] = { obj: L.knee, ref: rk };
       bind['ankle_' + k] = { obj: L.ankle, ref: ra };
@@ -113,7 +114,9 @@ export class TripoMech extends Mech {
       const main = mark('thr_main_' + k), vern = mark('thr_vern_' + k);
       seat(this.thrusters.main[i], ref.chest, main.p, main.dir);
       seat(this.thrusters.vern[i], ref.chest, vern.p, vern.dir);
-      this.mounts[L.s > 0 ? 'shoulderL' : 'shoulderR'].position.copy(J('mount_back_' + k)).sub(J('chest'));
+      const back = this.mounts[L.s > 0 ? 'shoulderL' : 'shoulderR'];
+      back.position.copy(J('mount_back_' + k)).sub(J('chest'));
+      back.scale.setScalar(0.85 + 0.15 * def.weight);
     });
     this.thrustLight.position.copy(J('thr_main_L')).sub(J('chest')).setX(0);
 
@@ -135,7 +138,7 @@ export class TripoMech extends Mech {
     const w = this.w;
     // Stand upright: take most of the stock hunch out of the spine, keep the head and aim level
     // ...but lean into a walk, the heavies most
-    const lift = 0.22 * (1 - w.crouch) * (1 - 0.6 * w.dash) * (1 - (0.35 + 0.4 * this.constructor.def.weight) * (w.walk || 0));
+    const lift = 0.22 * (1 - w.crouch) * (1 - 0.6 * w.dash) * (1 - (0.55 + 0.4 * this.constructor.def.weight) * (w.walk || 0));
     this.waist.rotation.x -= lift;
     this.head.rotation.x += lift * 0.7;
     this.arms.forEach((A, i) => { A.sh.rotation.x += lift * w.aim[i]; });
