@@ -28,11 +28,18 @@ textures. The game has its own rig, so the model's bones are never animated. Ins
 2. The models have Gundam-style shoulder boxes fused to the arms. The script cuts each bare arm free at
    the end of its box and caps both ends. The box's end becomes a hub (a painted collar, a stepped
    ring and a small raised boss in the box's own shades). The arm then hangs from a pivot inside the box, and the box stays with the chest.
-3. Everything behind the arms and above the waist (pods, pylons, wings) is bound to the chest.
+3. Everything behind the arms and above the waist (pods, pylons, wings) is bound to the chest. Parts
+   that hang below the waist, like the Viridian's wings and the Eclipse's pods, are followed down
+   through the mesh and bound whole, or their lower halves would swing with the hips.
 4. Marker bones are added for the thrusters, the back weapon mounts and the leg mounts. They are found
-   on the mesh, except the Eclipse's main thrusters, which sit at the mouths of its pods.
-5. Textures are resized (base color 2K, normal and roughness/metal 1K) and saved as JPEG. Each GLB is
-   about 1.4 MB.
+   on the mesh, except the Eclipse's main thrusters, which sit on its pods. A small rocket cone is
+   modeled at every main, vernier and calf thruster, in the model's own dark metal, sized so the
+   game's plume starts at its mouth. The sole jets stay flush under the heels.
+5. The Viridian gets fin flares (`FINS` in the script): a blade on the back of each calf, one along
+   each forearm and a stabilizer either side of the main jets. They are painted from a patch of the
+   wings' own texture, with the wings' pale trim round the free edge.
+6. Textures are resized (base color 2K, normal and roughness/metal 1K) and saved as JPEG. The pilot
+   also gets an emissive map of its red piping and visor. Each GLB is about 1.6 MB.
 
 **In the game**, `tripo-rig.js` loads the GLB and skins it straight to the rig's own groups: each rig
 joint is given a reference frame in the model's T-pose, and the skin follows the joint from there. A
@@ -62,7 +69,8 @@ TRIPO_SRC="<folder with the Tripo GLBs>" TRIPO_EXPORT=1 blender -b -P tools/trip
 ```
 
 `TRIPO_ONLY=gold,pilot` limits the run. `PARAMS` in the script holds what was measured per model:
-where the shoulder box ends (`xp`), the arm's pivot (`xc`) and where the backpack starts (`back`).
+where the shoulder box ends (`xp`), the arm's pivot (`xc`), where the backpack starts (`back`) and
+how far below the waist it hangs (`drop`).
 
 ## Files
 

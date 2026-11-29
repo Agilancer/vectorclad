@@ -78,8 +78,10 @@ export async function loadPilotModel() {
   try {
     SUIT = await loadTripoModel('pilot');
     // Lift the black suit off dark streets, and let its red lines carry
-    SUIT.material.color.setRGB(1.9, 1.75, 1.75);
+    SUIT.material.color.setRGB(2.2, 2.05, 2.05);
     SUIT.material.envMapIntensity = 1.5;
+    // Its red piping and visor glow (the emissive map is made in Blender from what is painted red)
+    SUIT.material.emissiveIntensity = 2.5;
     return true;
   } catch (e) { console.warn('Pilot: could not load pilot.glb', e); return false; }
 }

@@ -48,12 +48,12 @@ const TRIPO = {
     blurb: 'Green blade armor with a long V crest, swept shoulder vanes and two tall back wings. The fastest dash and the longest boost in the bay, on the thinnest plate.',
   },
   indigo: {
-    role: 'Armored skirmisher', ap: 960, walk: 8.1, dash: 37, boost: 0.9, jump: 15.5, rise: 0.48,
+    role: 'Armored skirmisher', ap: 960, walk: 8.1, dash: 39, boost: 0.9, jump: 15.5, rise: 0.48,
     blurb: 'Slate violet and white: boxed shoulders with twin back packs, a narrow waist and long shins. The light frame that kept its armor, and pays for it in boost.',
   },
   azurite: {
-    role: 'Line trooper', ap: 1100, walk: 7.2, dash: 34, boost: 1.0, jump: 14.5, rise: 1.21,
-    blurb: 'Steel teal block armor, numbered 01: square shoulders, two back pylons and wheel-jointed ankles. A little more plate than the Vanguard and a little less pace.',
+    role: 'Line trooper', ap: 1180, walk: 7.2, dash: 34, boost: 1.0, jump: 14.5, rise: 1.21,
+    blurb: 'Steel teal block armor, numbered 01: square shoulders, two back pylons and wheel-jointed ankles. More plate than the Vanguard and a little less pace.',
   },
   alabaster: {
     role: 'Assault bulwark', ap: 1300, walk: 6.9, dash: 33, boost: 0.9, jump: 14.2, rise: 1.24,
