@@ -933,9 +933,9 @@ export class Mech {
     const ch = Math.cos(heading), sh = Math.sin(heading);
     const rp = this.root.position, ground = st.ground ?? rp.y;
     // size: a frame scaled at its root (PontifexMech.SIZE); footholds are world points, so they scale with it
-    const S = this.size || 1;
+    const S = this.size || 1, IDLE = this.constructor.IDLE_FEET;
     const home = (i, idle, out) => {
-      const ox = (idle ? IDLE_FEET[i].x : LEG_SIDE[i] * this.GAIT.homeX) * S, oz = (idle ? IDLE_FEET[i].z : 0) * S;
+      const ox = (idle ? IDLE[i].x : LEG_SIDE[i] * this.GAIT.homeX) * S, oz = (idle ? IDLE[i].z : 0) * S;
       return out.set(rp.x + ox * ch + oz * sh, ground, rp.z - ox * sh + oz * ch);
     };
     for (let i = 0; i < 2; i++) if (!F[i].init) { home(i, true, F[i].pos); F[i].init = true; }
@@ -1205,3 +1205,5 @@ Mech.LEG = LEG;
 Mech.GAIT = GAIT;
 // How far the walking knees point outward (the IK pole's sideways lean per unit forward); a frame can set its own
 Mech.KNEE_OUT = 0.55;
+// Standing foot spots; a frame with a wider or narrower stance can set its own
+Mech.IDLE_FEET = IDLE_FEET;

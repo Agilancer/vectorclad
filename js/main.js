@@ -22,7 +22,7 @@ import { Train } from './train.js';
 import { setCeilingTextures } from './destruct/ceilings.js';
 import { titleDone, portraitPhone } from './title/title.js';
 import { Post } from './post.js';
-import { Pilot, PILOT_AP } from './pilot.js';
+import { Pilot, PILOT_AP, loadPilotModel } from './pilot.js';
 import { Rides, RIDE_CARDS } from './rides.js';
 
 const V3 = THREE.Vector3;
@@ -203,6 +203,7 @@ const cam = { dist: CAM_DIST_MIN, shake: 0, fov: 60, pivotY: 7, orbit: 0, orbitR
 // loading | intro | frames (frame select) | loadout (before a drop) | drop (flown in) |
 // brief (held at the release for the tech-demo notice) | play | hangar (paused) | over
 let mode = 'loading';
+let frameWanted = null;
 let time = 0;
 let deployed = false;
 
@@ -234,7 +235,8 @@ async function init() {
   resize();
   const tex = await loadTextures(renderer, (p) => { $('#load-bar').style.width = `${Math.round(p * 100)}%`; });
   $('#load-msg').textContent = 'Arming…';
-  await Promise.all([loadGuns(), loadPontifexDetail(), loadAmethystDetail()]);
+  // A frame with a model of its own is fetched when picked; the one saved from last time is needed now
+  await Promise.all([loadGuns(), loadPontifexDetail(), loadAmethystDetail(), loadPilotModel(), spec.load && spec.load()]);
   $('#load-msg').textContent = 'Assembling frame…';
   await new Promise((r) => setTimeout(r, 30));
 
@@ -600,6 +602,19 @@ function openLoadout() {
 function setFrame(id) {
   const f = FRAMES[id];
   if (!f) return;
+  // Fetch the frame's model first if it has one of its own; the last frame asked for wins
+  frameWanted = id;
+  if (f.load && !frameMechs[id] && !f.loaded) {
+    if (hud && mode !== 'loading') hud.toast(`${f.code} ${f.name.toUpperCase()} · LOADING`, 1.5);
+    // (load() never rejects: without its model a frame builds in the stock armor)
+    f.load().catch(() => false).then((ok) => {
+      f.loaded = true;
+      if (frameWanted !== id) return;
+      setFrame(id);
+      if (ok === false && hud) hud.toast('MODEL UNAVAILABLE · STOCK ARMOR', 2.5);
+    });
+    return;
+  }
   const share = (pilot && pilot.active ? pilot.mechAp : P.ap) / spec.ap;
   spec = f;
   store.set('vectorclad.frame', id);
@@ -619,6 +634,10 @@ function setFrame(id) {
   }
   const ap = Math.max(1, share * f.ap);
   if (pilot && pilot.active) pilot.mechAp = ap; else P.ap = ap;
+  // The hangar may have drawn itself while the model was still loading
+  if (hangar && hangar.frames) hangar.render();
+  const brow = $('#hangar-eyebrow');
+  if (brow && brow.textContent.startsWith('PRE-DEPLOY')) brow.textContent = `PRE-DEPLOY · ${f.code} ${f.name.toUpperCase()}`;
   $('#unit-code').textContent = f.code;
   $('#unit-name').textContent = f.name.toUpperCase();
 }

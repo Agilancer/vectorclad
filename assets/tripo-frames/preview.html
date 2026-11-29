@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VECTORCLAD · Tripo frames</title>
+<style>
+  :root { color-scheme: dark; --fg: #e3e6ea; --dim: #9aa1ab; --bg: #15191d; --panel: #1f252b; --line: #323a42; --acc: #f2b632; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+  header { padding: 14px 16px 6px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
+  h1 { margin: 0; font-size: 18px; letter-spacing: 0.04em; }
+  h1 span { color: var(--acc); font-family: ui-monospace, monospace; margin-right: 8px; }
+  header p { margin: 0; color: var(--dim); }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 16px; padding: 6px 16px 10px; align-items: center; }
+  label { display: flex; gap: 6px; align-items: center; color: var(--dim); }
+  select, button { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+  #view { width: calc(100% - 32px); margin: 0 16px; height: min(76vh, 800px); display: block; border-radius: 8px; background: #cfd3d8; touch-action: none; }
+  #status { color: var(--dim); padding: 8px 16px 16px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header>
+  <h1><span id="code">LT-03</span><span id="name" style="color:inherit;font-family:inherit">Auric</span></h1>
+  <p>A Tripo model on the stock rig. Drag to orbit, scroll to zoom.</p>
+</header>
+<div class="bar">
+  <label>Frame <select id="frame"></select></label>
+  <label>Motion <select id="motion">
+    <option value="idle">Idle</option><option value="walk">Walk</option><option value="run">Run</option>
+    <option value="dash">Boost dash</option><option value="jump">Jump jets</option><option value="aim">Aim</option>
+    <option value="reload">Reload</option><option value="crouch">Crouch</option>
+  </select></label>
+  <label>Camera <select id="cam">
+    <option value="three">Three quarter</option><option value="front">Front</option><option value="back">Back</option>
+    <option value="side">Side</option><option value="chase">Behind (in game)</option><option value="rear3">Rear three quarter</option>
+  </select></label>
+  <label><input type="checkbox" id="vanguard"> Next to the Vanguard</label>
+  <label><input type="checkbox" id="lines" checked> Ink outlines</label>
+  <button id="pause" type="button" aria-pressed="false">Pause</button>
+</div>
+<canvas id="view" aria-label="Mech model"></canvas>
+<div id="status">Loading…</div>
+<script type="module">
+import * as THREE from '../../js/three.js';
+import { Mech } from '../../js/mech.js';
+import { makeMaterials, applyPaint, PAINTS, glowTexture } from '../../js/atlas.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { TRIPO_FRAMES, tripoFrame, loadTripoFrame } from './tripo-mech.js';
+
+const $ = (s) => document.querySelector(s);
+const canvas = $('#view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfd3d8);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+scene.add(new THREE.HemisphereLight(0xf2f6ff, 0x8a8076, 1.2));
+const key = new THREE.DirectionalLight(0xffffff, 3.0);
+key.position.set(8, 18, 14); key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -14, right: 14, top: 18, bottom: -4, far: 70 }); key.shadow.normalBias = 0.03;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xcfe6ff, 1.2); rim.position.set(-10, 8, -12); scene.add(rim);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xb9bdc3, roughness: 1 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const camera = new THREE.PerspectiveCamera(20, 1, 0.1, 500);
+
+const loader = new THREE.TextureLoader();
+const [body, weapons] = await Promise.all(['../../textures/body.jpg', '../../textures/weapons.jpg'].map((u) => loader.loadAsync(u)));
+for (const t of [body, weapons]) t.colorSpace = THREE.SRGBColorSpace;
+const mats = makeMaterials({ body, weapons });
+applyPaint(mats, PAINTS[0]);
+const glow = glowTexture();
+const vanguard = new Mech(mats, glow);
+vanguard.root.position.x = 5;
+scene.add(vanguard.root);
+const built = {};
+let mech = null;
+
+for (const [id, f] of Object.entries(TRIPO_FRAMES)) $('#frame').add(new Option(`${f.code} ${f.name}`, id));
+const S = { frame: 'auric', motion: 'idle', cam: 'three', yaw: 0.7, pitch: 0.08, dist: 52, z: 0, t: 0, paused: false, hold: false };
+const ANG = { front: 0, back: Math.PI, side: Math.PI / 2, three: 0.7, chase: Math.PI, rear3: Math.PI - 0.75 };
+function state(speed) {
+  const m = S.motion;
+  return {
+    gait: Math.min(1, speed / 7.5), air: m === 'jump' ? 1 : 0, dash: m === 'dash' ? 1 : 0, crouch: m === 'crouch' ? 1 : 0,
+    vel: new THREE.Vector3(0, 0, speed), bodyYaw: 0, ground: 0, legYaw: 0,
+    aimYaw: m === 'aim' ? 0.25 : 0, aimPitch: m === 'aim' ? 0.08 : 0,
+    aim: m === 'aim' ? [1, 1] : [0, 0], recoil: [0, 0], reload: [m === 'reload', false], shield: false, hasShield: false,
+    thrust: m === 'jump' ? { main: 0.9, vern: 0.3, calf: 0.8, sole: 0.9 } : m === 'dash' ? { main: 1, vern: 0.8, calf: 0.4, sole: 0.2 } : { main: 0, vern: 0, calf: 0, sole: 0 },
+    time: S.t,
+  };
+}
+async function layout() {
+  S.frame = $('#frame').value; S.motion = $('#motion').value; S.cam = $('#cam').value;
+  if (!built[S.frame]) {
+    $('#status').textContent = 'Loading…';
+    await loadTripoFrame(S.frame);
+    built[S.frame] = new (tripoFrame(S.frame))(mats, glow).batch();
+  }
+  if (mech) scene.remove(mech.root);
+  mech = built[S.frame];
+  scene.add(mech.root);
+  const f = TRIPO_FRAMES[S.frame];
+  $('#code').textContent = f.code; $('#name').textContent = f.name;
+  vanguard.root.visible = $('#vanguard').checked;
+  mech.root.position.x = vanguard.root.visible ? -5 : 0;
+  scene.traverse((o) => { if (o.userData.isOutline) o.visible = $('#lines').checked; });
+  S.yaw = ANG[S.cam];
+  S.pitch = S.cam === 'chase' ? 0.2 : 0.08;
+  S.dist = S.cam === 'chase' ? 34 : vanguard.root.visible ? 72 : 52;
+  for (const m of [mech, vanguard]) { m.resetFeet(); m.root.position.z = 0; }
+  S.z = 0;
+  resize();
+  $('#status').textContent = `${f.code} ${f.name}: every motion here is the stock Mech.animate() driving the model's skin.`;
+}
+function draw() {
+  if (!mech) return;
+  const target = new THREE.Vector3(0, 5.2, S.z);
+  camera.position.set(target.x + Math.sin(S.yaw) * Math.cos(S.pitch) * S.dist, target.y + Math.sin(S.pitch) * S.dist, target.z + Math.cos(S.yaw) * Math.cos(S.pitch) * S.dist);
+  camera.lookAt(target);
+  key.target.position.copy(target); key.target.updateMatrixWorld();
+  renderer.render(scene, camera);
+}
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  draw();
+}
+function step(dt) {
+  if (!mech) return;
+  S.t += dt;
+  const speed = { walk: 3.5, run: 7.5, dash: 14 }[S.motion] || 0;
+  S.z += speed * dt;
+  for (const m of [mech, vanguard]) {
+    m.root.position.z = S.z;
+    m.root.position.y = S.motion === 'jump' ? 2.5 : 0;
+    m.animate(dt, state(speed));
+  }
+}
+let last = performance.now();
+function tick(now) {
+  const dt = Math.min(0.04, (now - last) / 1000); last = now;
+  if (!S.paused) step(dt);
+  if (!S.hold) draw();
+  requestAnimationFrame(tick);
+}
+for (const id of ['frame', 'motion', 'cam', 'vanguard', 'lines']) $('#' + id).addEventListener('change', layout);
+$('#pause').addEventListener('click', (e) => { S.paused = !S.paused; e.target.textContent = S.paused ? 'Play' : 'Pause'; e.target.setAttribute('aria-pressed', String(S.paused)); });
+let drag = null;
+canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  S.yaw -= (e.clientX - drag[0]) * 0.008;
+  S.pitch = Math.max(-0.2, Math.min(1.3, S.pitch + (e.clientY - drag[1]) * 0.008));
+  drag = [e.clientX, e.clientY];
+});
+canvas.addEventListener('pointerup', () => { drag = null; });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); S.dist = Math.max(6, Math.min(140, S.dist * (1 + Math.sign(e.deltaY) * 0.08))); }, { passive: false });
+addEventListener('resize', resize);
+for (let i = 0; i < 60; i++) vanguard.animate(1 / 30, state(0));
+await layout();
+requestAnimationFrame(tick);
+// For tools/tests/tripo.js
+window.viewer = {
+  S, scene, camera, renderer, draw, step, get mech() { return mech; }, vanguard,
+  async set(o) { for (const [k, v] of Object.entries(o)) { const el = $('#' + k); if (el.type === 'checkbox') el.checked = v; else el.value = v; } await layout(); },
+};
+</script>
+</body>
+</html>
