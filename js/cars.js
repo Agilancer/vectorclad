@@ -285,8 +285,8 @@ export class Cars {
       for (const l of [1, 2]) this.lanes.push({ ave: true, idx: ai, c: a.r0 + (l + 0.5) * (a.r1 - a.r0) / 4, dir: edge ? (l === 2 ? -1 : 1) : a.dir, lo: L.z0, hi: L.z1, cars: [] });
     });
     L.sts.forEach((s, si) => {
-      if (s.k < 0) return;
-      const two = (s.k + 20) % 3 === 0 || s.k === 0 || s.k === last;
+      if (s.k < L.kMin) return;
+      const two = (s.k + 20) % 3 === 0 || s.k === L.kMin || s.k === last;
       for (const l of [1, 2]) {
         const dir = two ? (l === 2 ? 1 : -1) : s.dir;
         this.lanes.push({ ave: false, idx: si, c: s.r0 + (l + 0.5) * (s.r1 - s.r0) / 4, dir, lo: L.aves[0].x0, hi: L.x1, cars: [] });
@@ -299,7 +299,7 @@ export class Cars {
   /** Where lane l crosses the other roads: their middles along it, in its direction of travel */
   crossings(l) {
     const L = this.city.L;
-    if (!l.cross) l.cross = l.ave ? L.sts.map((s, i) => ({ at: (s.r0 + s.r1) / 2, idx: i })).filter((c) => L.sts[c.idx].k >= 0) : L.aves.map((a, i) => ({ at: (a.r0 + a.r1) / 2, idx: i }));
+    if (!l.cross) l.cross = l.ave ? L.sts.map((s, i) => ({ at: (s.r0 + s.r1) / 2, idx: i })).filter((c) => L.sts[c.idx].k >= L.kMin) : L.aves.map((a, i) => ({ at: (a.r0 + a.r1) / 2, idx: i }));
     return l.cross;
   }
 

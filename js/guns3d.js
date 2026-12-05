@@ -1,68 +1,84 @@
-// The held guns (and the shoulder Vulcan) as Blender-made GLBs: assets/scifi-guns/<id>.glb, built by
-// tools/guns/build_guns.py. Same axes and sizes as the code-built models in weapons.js (+Z muzzle,
-// grip at the origin), which stay as the fallback when a file fails to load.
-// Each part's material name is a role, swapped here for the game's: the guns are dark, a paint skin
-// only tints the plates a little, and its stripe colour and the glows are the accents.
+// The held guns (and the shoulder Vulcan): cut out of the gun sheets in assets/ (GUNS_-_*.glb) by
+// tools/guns/cut_guns.py into assets/guns/<sheet>.glb, a named node per gun, each sheet sharing one set of
+// textures. Same axes as the code-built models in weapons.js (+Z muzzle, grip at the origin), which stay as the
+// fallback when a file fails to load.
+// The guns wear their own painted textures. A paint skin tints them a little, and its stripe colour lights the
+// muzzle marker; the glow colours belong to the beam cannon's charge lens.
 import * as THREE from './three.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 export const GUN_IDS = ['beamRifle', 'bazooka', 'machineGun', 'shotgun', 'grenade', 'beamCannon', 'vulcanPod'];
+const SHEETS = ['heavy', 'brown', 'white'];
 const GLOW = { beamRifle: 0xff4fc8, bazooka: 0xff6a2a, machineGun: 0x3ad8ff, shotgun: 0xff8a1e, grenade: 0x9dff5a, beamCannon: 0xffb84a, vulcanPod: 0x3ad8ff };
-const DARK = new THREE.Color(0x1c1e22);
 const cache = {};
 
-export async function loadGuns(base = 'assets/scifi-guns/') {
+export async function loadGuns(base = 'assets/guns/') {
   const loader = new GLTFLoader();
-  await Promise.all(GUN_IDS.map((id) => loader.loadAsync(`${base}${id}.glb`)
-    .then((g) => { cache[id] = g.scene; })
-    .catch((e) => console.warn(`gun ${id}: using the built-in model`, e))));
+  await Promise.all(SHEETS.map((sheet) => loader.loadAsync(`${base}${sheet}.glb`)
+    .then((g) => {
+      g.scene.traverse((o) => {
+        if (!o.isMesh) return;
+        const m = o.material;
+        for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) t.anisotropy = 8;
+        // A baked gun carries the source mesh's normals in object space
+        if (m.name === 'gun_os') { m.normalMapType = THREE.ObjectSpaceNormalMap; m.needsUpdate = true; }
+      });
+      for (const id of GUN_IDS) { const n = g.scene.getObjectByName(id); if (n) { n.removeFromParent(); cache[id] = n; } }
+    })
+    .catch((e) => console.warn(`guns ${sheet}: using the built-in models`, e))));
   return Object.keys(cache);
 }
 
 export const hasGun = (id) => !!cache[id];
 
 const mats = new Map();
-function materialsFor(id, skin) {
-  const key = `${id}|${skin.id}`;
+function materialsFor(id, skin, src) {
+  const key = `${src.uuid}|${skin.id}`;
   let M = mats.get(key);
   if (M) return M;
-  const std = (p) => new THREE.MeshStandardMaterial(p);
+  // The sheet's own paint, pulled a little toward the skin's tint; dark gunmetal keeps its sheen
+  const body = src.clone();
+  body.color.set(0xffffff).lerp(new THREE.Color(skin.tint), 0.22).multiplyScalar(1.25);
+  body.envMapIntensity = 1.2;
   M = {
-    body: std({ color: DARK.clone().lerp(new THREE.Color(skin.tint), 0.07), roughness: 0.48, metalness: 0.45 }),
-    raw: std({ color: 0x0d0e11, roughness: 0.62, metalness: 0.25 }),
-    metal: std({ color: 0x2a2c31, roughness: 0.3, metalness: 0.9 }),
-    stripe: std({ color: new THREE.Color(skin.stripe), roughness: 0.4, metalness: 0.3 }),
-    bore: std({ color: 0x050506, roughness: 0.9, metalness: 0.2 }),
-    glow: new THREE.MeshBasicMaterial({ color: GLOW[id] || 0x3ad8ff, toneMapped: false }),
-    lens: std({ color: 0x0b1a24, roughness: 0.05, metalness: 0.9, emissive: GLOW[id] || 0x1aa0ff, emissiveIntensity: 0.5 }),
+    body,
+    metal: new THREE.MeshStandardMaterial({ color: 0x2a2c31, roughness: 0.3, metalness: 0.9 }),
+    stripe: new THREE.MeshBasicMaterial({ color: new THREE.Color(skin.stripe), toneMapped: false }),
   };
   mats.set(key, M);
   return M;
 }
+
+const RING = new THREE.TorusGeometry(0.11, 0.022, 6, 20);
 
 /** A model in the shape buildWeaponModel returns ({ group, muzzles, spin, rear, lens, root }), or null. */
 export function gunModel(id, skin, { mounted = false } = {}) {
   const src = cache[id];
   if (!src) return null;
   const group = src.clone(true); // shares the geometry
-  const M = materialsFor(id, skin);
+  let M = null;
   const node = {}, muzzles = [], grips = [];
   group.traverse((o) => {
     if (o.isMesh) {
-      const role = (o.material && o.material.name) || 'body';
-      o.material = M[role] || M.body;
-      o.castShadow = o.receiveShadow = role !== 'glow';
-      if (role === 'glow') o.userData.noOutline = true;
-      if (/^grip/.test(o.name)) grips.push(o);
+      M = M || materialsFor(id, skin, o.material);
+      o.material = M.body;
+      o.castShadow = o.receiveShadow = true;
     } else if (o !== group) {
       if (/^muzzle\d/.test(o.name)) muzzles[+o.name.slice(6)] = o;
       else node[o.name] = o;
     }
   });
+  // A lit ring at the bore in the skin's stripe colour: the one part of the gun a colourway repaints outright
+  for (const mz of muzzles) {
+    if (!mz) continue;
+    const ring = new THREE.Mesh(RING, M.stripe);
+    ring.position.z = -0.06;
+    ring.userData.noOutline = true;
+    mz.add(ring);
+  }
   const model = { group, muzzles: muzzles.filter(Boolean), gltf: true };
   if (node.spin) model.spin = node.spin;
   if (node.rear) model.rear = node.rear;
-  if (id === 'grenade') model.spinStep = Math.PI / 2;
   if (node.lens) {
     // Beam cannon charge glow, scaled and faded by the weapon system
     const lens = new THREE.Mesh(new THREE.CircleGeometry(0.2, 16), new THREE.MeshBasicMaterial({ color: GLOW.beamCannon, toneMapped: false, transparent: true, opacity: 0.25 }));
