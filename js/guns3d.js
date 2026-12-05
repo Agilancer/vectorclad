@@ -38,7 +38,7 @@ function materialsFor(id, skin, src) {
   if (M) return M;
   // The sheet's own paint, pulled a little toward the skin's tint; dark gunmetal keeps its sheen
   const body = src.clone();
-  body.color.set(0xffffff).lerp(new THREE.Color(skin.tint), 0.22).multiplyScalar(1.25);
+  body.color.set(0xffffff).lerp(new THREE.Color(skin.tint), 0.34).multiplyScalar(1.9);
   body.envMapIntensity = 1.2;
   M = {
     body,
@@ -64,8 +64,8 @@ export function gunModel(id, skin, { mounted = false } = {}) {
       o.material = M.body;
       o.castShadow = o.receiveShadow = true;
     } else if (o !== group) {
-      if (/^muzzle\d/.test(o.name)) muzzles[+o.name.slice(6)] = o;
-      else node[o.name] = o;
+      if (/^muzzle\d/.test(o.name)) muzzles[parseInt(o.name.slice(6), 10)] = o;   // (the loader renames a sheet's second muzzle0 to muzzle0_1)
+      else node[o.name.replace(/_\d+$/, '')] = o;
     }
   });
   // A lit ring at the bore in the skin's stripe colour: the one part of the gun a colourway repaints outright

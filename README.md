@@ -333,7 +333,9 @@ On every setting:
 
 ## The city
 
-Port Meridian: a 15 x 15 grid of blocks on a peninsula between two rivers and a harbor,
+Port Meridian: a 19 x 19 grid of blocks (the first 15 x 15 plus a two-block ring: Midtown to the
+north, and new districts east, south and west) on a peninsula between two rivers and a working
+harbor of container piers, gantry cranes, ferry slips, a marina, a breakwater and ships at anchor,
 with a forest along its west side, built entirely from the city texture sheets and the
 asset packs. The mech stands 40 ft (12.2 m) tall: at startup `main.js`
 measures the top of its head in the idle stance and sets the world scale from
@@ -1170,3 +1172,20 @@ The atlas mapping in `atlas.js` (`mapUV`) assigns each triangle to one of six
 directions by its normal and maps it into the region chosen for that direction,
 cropping the region to the face's aspect ratio so panels never stretch. To
 re-skin a part, change the region names passed in its `faces` object.
+
+## Held guns
+
+The guns the mechs hold and the Vulcan Pod are cut from the multi-gun model sheets in `assets/`
+by `tools/guns/cut_guns.py` (Python: numpy, scipy, pillow, meshoptimizer). It splits a sheet into
+its guns, turns each to the game's axes, sets the grip at the origin, decimates it, and writes
+`assets/guns/{heavy,brown,white}.glb` with `muzzle0`, `rear` and `lens` marker nodes.
+`js/guns3d.js` loads them and tints each to its paint skin. `tools/tests/guns.js` checks every gun
+in the hangar.
+
+## Feel
+
+- Camera shake (`shake()` in `js/main.js`) is scaled by `SHAKE`. Off the ground, blasts and
+  footfalls around the mech shake the camera at under a third of their strength; hits on the
+  hull and hard landings always shake in full.
+- Buildings fall under 1.9 g (`G` in `js/destruct/destruct.js`).
+

@@ -83,7 +83,7 @@ export class Debris {
 
   update(dt) {
     const d = this.d, env = this.env, g = env.gravity * 1.6;
-    let visible = 0;
+    let visible = 0, dirty = false;
     for (let i = 0; i < this.n; i++) {
       const o = i * 16;
       if (d[o + 13] <= 0) continue;
@@ -138,12 +138,19 @@ export class Debris {
         this.mesh.instanceColor.needsUpdate = true;
       }
       this.mesh.setMatrixAt(visible, _m);
+      dirty = true;
       d[visible * 16 + 15] = d[visible * 16 + 14] > 0 && fade === 1 ? 1 : 0;
       visible++;
     }
     this.n = visible;
     if (this.next >= this.n) this.next = 0;
     this.mesh.count = visible;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    // Only chunks that moved are worth an upload, and only the live part of the buffer
+    if (dirty) {
+      const A = this.mesh.instanceMatrix;
+      A.clearUpdateRanges();
+      A.addUpdateRange(0, visible * 16);
+      A.needsUpdate = true;
+    }
   }
 }

@@ -214,7 +214,8 @@ let deployed = false;
 function shake(pos, amount, direct = false) {
   const d = pos ? pos.distanceTo(P.pos) : 0;
   const k = SHAKE * (direct || P.grounded ? 1 : 0.3);
-  cam.shake = Math.min(direct || P.grounded ? 1 : 0.5, cam.shake + k * amount / (1 + d / 40));
+  // The cap is on what this adds: a shake already running is never cut short
+  cam.shake = Math.max(cam.shake, Math.min(direct || P.grounded ? 1 : 0.5, cam.shake + k * amount / (1 + d / 40)));
 }
 const SHAKE = 0.6;
 
@@ -950,7 +951,7 @@ function updatePlayer(dt, c) {
           // A hard landing squashes the riftlings under it
           spiders.rift.stomp(P.pos, clamp(impact / 8, 1.8, 4));
           P.landT = clamp(impact / 45, 0.12, 0.45);
-          shake(null, clamp(impact / 40, 0.15, 0.7));
+          shake(null, clamp(impact / 40, 0.15, 0.7), true);
           fx.dust(P.pos, clamp(impact / 15, 0.8, 2), 16);
           sound.footstep(P.pos, 1.4);
         }

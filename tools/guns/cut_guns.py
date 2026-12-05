@@ -33,7 +33,7 @@ GUNS = {
   'grenade':    dict(sheet='Just_1',    y=(0.0, 1.0),     nose=-1, length=3.0, grip=(0.19, 0.24), tris=9000, bake=True),
   'beamRifle':  dict(sheet='Set_Brown', y=(0.126, 0.249), nose=1,  length=4.2, grip=(0.30, 0.20), tris=7000),
   'machineGun': dict(sheet='Set_Brown', y=(0.373, 0.505), nose=1,  length=4.0, grip=(0.22, 0.25), tris=8000),
-  'bazooka':    dict(sheet='Set_White', y=(0.615, 0.757), nose=-1, length=4.8, grip=(0.47, 0.20), tris=7000),
+  'bazooka':    dict(sheet='Set_White', y=(0.615, 0.757), nose=-1, length=4.8, grip=(0.47, 0.20), tris=7000, plain=(0.07, 0.34)),
   'vulcanPod':  dict(sheet='Set_White', y=(0.505, 0.635), nose=-1, length=2.8, grip=(0.30, 0.05), tris=7000),
   'shotgun':    dict(sheet='Set_White', y=(0.244, 0.38),  nose=-1, length=3.6, grip=(0.07, 0.27), tris=6000),
   'beamCannon': dict(sheet='Set_White', y=(0.0, 0.115),   nose=-1, length=5.0, grip=(0.22, 0.20), tris=8000),
@@ -108,6 +108,20 @@ def build(name, S, spec):
   used2, t2 = simplify(p, n, uv, t, spec['tris'])
   p, n, uv = p[used2], n[used2], uv[used2]
   n /= np.maximum(1e-6, np.linalg.norm(n, axis=1, keepdims=True))
+  if spec.get('plain'):
+    # A stretch of the gun (fractions of its length from the back) painted flat in the darkest paint found there:
+    # the sheet's texture has lettering on it that the game has no use for
+    z0, z1 = p[:, 2].min() + np.array(spec['plain']) * (p[:, 2].max() - p[:, 2].min())
+    inside = (p[:, 2] > z0) & (p[:, 2] < z1)
+    sel = inside[t2].all(1)
+    im = np.asarray(S['imgs']['base'].convert('L'), np.float32); h, w = im.shape
+    cand = np.unique(t2[sel])
+    lum = im[np.clip((uv[cand, 1] % 1.0) * h, 0, h - 1).astype(int), np.clip((uv[cand, 0] % 1.0) * w, 0, w - 1).astype(int)]
+    dark = cand[np.argsort(lum)[len(cand) // 4]]
+    old, new = np.unique(t2[sel], return_inverse=True)
+    t2 = t2.copy(); t2[sel] = len(p) + new.reshape(-1, 3)
+    p, n = np.concatenate([p, p[old]]), np.concatenate([n, n[old]])
+    uv = np.concatenate([uv, np.repeat(uv[dark][None], len(old), 0)])
   muzzle, rear = markers(p, spec)
   print(f'  {name}: {len(tri)} -> {len(t2)} tris, {len(p)} verts, box {np.round(p.min(0), 2)} {np.round(p.max(0), 2)}, muzzle {np.round(muzzle, 2)}')
   return dict(name=name, pos=p.astype(np.float32), nor=n.astype(np.float32), uv=uv.astype(np.float32), tri=t2, muzzle=muzzle, rear=rear)

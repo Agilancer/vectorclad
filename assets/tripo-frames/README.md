@@ -82,3 +82,13 @@ how far below the waist it hangs (`drop`).
 - `tools/tests/tripo.js`: runs every frame in the game. It checks that the model loads and is skinned,
   the soles stay on the ground standing and walking, and the weapons mount. It prints each frame's
   `rise`, takes hangar, walk, dash and fire shots, and checks the pilot wears the suit.
+
+## Thrusters, dash and pylons
+
+- Each frame keeps the stock thruster bells at its `thr_main_*` and `thr_vern_*` markers, sized to
+  the frame and sunk into the back, and `aimNozzle()` swings them against the direction of flight.
+- A dash opens with a kick (a shock ring off the back and a surge in the plumes), then the frame
+  leans into it by its weight class, one leg trailing and the off hand thrown back.
+- `PYLONS` gives the frames that have no back pylons a pair cut from another frame (`cutPylons`),
+  repainted in the frame's own colors (`repaint`) and sprung so they sway with the dash.
+
