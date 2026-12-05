@@ -172,7 +172,7 @@ export class FX {
 
     // Point light pool. Fixed count so shaders never recompile.
     this.lights = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       const l = new THREE.PointLight(0xffaa66, 0, 30, 1.6);
       l.userData = { life: 0, max: 1, peak: 0 };
       scene.add(l);

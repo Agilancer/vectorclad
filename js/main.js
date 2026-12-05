@@ -207,10 +207,17 @@ let frameWanted = null;
 let time = 0;
 let deployed = false;
 
-function shake(pos, amount) {
+/**
+ * Shake the camera. Nearly all of it comes up through the ground (footfalls, blasts, falling buildings), so off
+ * the ground only a third gets through; `direct` is a hit on the hull itself, which is felt in the air too.
+ */
+function shake(pos, amount, direct = false) {
   const d = pos ? pos.distanceTo(P.pos) : 0;
-  cam.shake = Math.min(1.2, cam.shake + amount / (1 + d / 40));
+  const k = SHAKE * (direct || P.grounded ? 1 : 0.3);
+  // The cap is on what this adds: a shake already running is never cut short
+  cam.shake = Math.max(cam.shake, Math.min(direct || P.grounded ? 1 : 0.5, cam.shake + k * amount / (1 + d / 40)));
 }
+const SHAKE = 0.6;
 
 /** Height of the top of the mech's head in its idle stance, in game units */
 function measureMech() {
@@ -511,11 +518,11 @@ function hurt(amount, from, kind) {
     _t2.set(P.pos.x + Math.sin(P.bodyYaw) * 2.2, P.pos.y + 4.6, P.pos.z + Math.cos(P.bodyYaw) * 2.2);
     fx.sparksBurst(_t2, _t, 10, 0x9fffd0, 22);
     sound.shieldBlock();
-    shake(null, 0.06);
+    shake(null, 0.06, true);
   } else {
     const heavy = kind === 'laser' || kind === 'shell' || kind === 'blast' || kind === 'sting' || kind === 'crush';
     sound.playerHit(heavy ? 1.3 : 0.8);
-    shake(null, heavy ? 0.4 : 0.14);
+    shake(null, heavy ? 0.4 : 0.14, true);
   }
   if (P.ap <= 0) die();
 }
@@ -532,7 +539,7 @@ function die() {
   input.releaseTouch();
   fx.explosion(P.chest, pilot.active ? 0.6 : 2.2);
   sound.explosion(P.chest, pilot.active ? 0.6 : 2);
-  shake(null, 1.2);
+  shake(null, 1.2, true);
   cam.orbit = P.yaw + Math.PI;
   const t = Math.floor(P.runT);
   $('#over-summoned').textContent = String(summoner.total);
@@ -944,7 +951,7 @@ function updatePlayer(dt, c) {
           // A hard landing squashes the riftlings under it
           spiders.rift.stomp(P.pos, clamp(impact / 8, 1.8, 4));
           P.landT = clamp(impact / 45, 0.12, 0.45);
-          shake(null, clamp(impact / 40, 0.15, 0.7));
+          shake(null, clamp(impact / 40, 0.15, 0.7), true);
           fx.dust(P.pos, clamp(impact / 15, 0.8, 2), 16);
           sound.footstep(P.pos, 1.4);
         }
@@ -1241,11 +1248,11 @@ function updateCamera(dt, speed) {
 
   // Shake
   if (cam.shake > 0) {
-    const s = cam.shake * cam.shake * 0.5;
+    const s = cam.shake * cam.shake * 0.4;
     camera.position.x += (Math.random() - 0.5) * s;
     camera.position.y += (Math.random() - 0.5) * s;
     camera.position.z += (Math.random() - 0.5) * s;
-    cam.shake = Math.max(0, cam.shake - dt * 1.8);
+    cam.shake = Math.max(0, cam.shake - dt * 2.4);
   }
 
   // Aim point: ray through screen center starting at the mech's depth
@@ -1378,7 +1385,7 @@ function frame(now) {
     fx.dust(_t, (0.6 + gait * 0.4) * k, res.soft ? 4 : 8);
     spiders.rift.stomp(_t, 1.7);
     sound.footstep(_t, (0.75 + gait * 0.4) * k);
-    shake(null, (0.16 + gait * 0.12) * k);
+    shake(null, (0.1 + gait * 0.08) * k);
   }
 
   world.update(dt, P.pos, { grounded: parked || P.grounded, vel: parked ? ZERO : P.vel, feet: [mech.footWorld(0, feetA), mech.footWorld(1, feetB)], camera });

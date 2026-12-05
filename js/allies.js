@@ -236,7 +236,7 @@ export class Allies {
   buildRoads() {
     const L = this.world.city.L;
     this.xs = L.aves.map((a) => (a.x0 + a.x1) / 2);
-    this.zs = L.sts.filter((s) => s.k >= 0).map((s) => (s.z0 + s.z1) / 2);
+    this.zs = L.sts.filter((s) => s.k >= L.kMin).map((s) => (s.z0 + s.z1) / 2);
     this.blocked = new Map(); // edge key -> seconds left
   }
 
@@ -310,7 +310,7 @@ export class Allies {
     // street south, west two blocks, north one, west along the plaza's own street, then a turn
     // over the plaza that ends on the spawn. Each corner is [x, z, radius of the turn there].
     const { j, k } = W.city.spawnBlock;
-    const ave = (i) => (L.aves[i].x0 + L.aves[i].x1) / 2, st = (i) => (L.st(i).z0 + L.st(i).z1) / 2;
+    const ave = (i) => (L.ave(i).x0 + L.ave(i).x1) / 2, st = (i) => (L.st(i).z0 + L.st(i).z1) / 2;
     // Each leg runs down the middle of the gap the buildings leave, which isn't always the middle
     // of the street: some stand out into it
     const mid = (alongX, c, a, b) => {

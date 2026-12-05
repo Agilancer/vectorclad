@@ -189,6 +189,10 @@ void main() {
     vec2 dc = (uv - 0.5) * dot(uv - 0.5, uv - 0.5) * uCA;
     col = vec3(texture2D(tScene, uv - dc).r, texture2D(tScene, uv).g, texture2D(tScene, uv + dc).b);
   } else col = texture2D(tScene, uv).rgb;
+  // A light sharpen, to give back the edge detail the antialiasing and the upscale soften
+  vec2 px = 1.0 / uRes;
+  vec3 soft = (texture2D(tScene, uv + vec2(px.x, 0.0)).rgb + texture2D(tScene, uv - vec2(px.x, 0.0)).rgb + texture2D(tScene, uv + vec2(0.0, px.y)).rgb + texture2D(tScene, uv - vec2(0.0, px.y)).rgb) * 0.25;
+  col = max(col + clamp(col - soft, -0.05, 0.05) * 0.3, 0.0);
 #ifdef USE_AO
   col *= texture2D(tAO, vUv).r;
 #endif
@@ -330,7 +334,11 @@ export class Post {
     R.clear(true, false, false);
     R.setClearColor(_clear, clearA);
     cam.layers.set(GLOW_LAYER);
+    // Nothing has moved since the scene pass: no need to walk every matrix again
+    const mw = scene.matrixWorldAutoUpdate;
+    scene.matrixWorldAutoUpdate = false;
     R.render(scene, cam);
+    scene.matrixWorldAutoUpdate = mw;
     cam.layers.set(0);
     R.shadowMap.autoUpdate = shadowAuto;
 

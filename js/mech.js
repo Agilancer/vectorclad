@@ -1180,8 +1180,9 @@ export class Mech {
     // Main nozzles gimbal to push the way the suit is going: back for a dash, down for a climb.
     const T = this.thrusters, th = st.thrust;
     const mainGimbal = 0.5 * w.dash - 0.22 * w.air * (1 - w.dash);
-    for (const x of T.main) { x.gimbalTarget = mainGimbal; x.set(th.main, t, dt); }
-    for (const x of T.vern) x.set(th.vern, t, dt);
+    const boost = this.thrustBoost || 1;   // a frame can flare its jets (a dash's launch kick)
+    for (const x of T.main) { x.gimbalTarget = this.aimNozzle ? this.aimNozzle(x, mainGimbal, st) : mainGimbal; x.set(th.main * boost, t, dt); }
+    for (const x of T.vern) x.set(th.vern * boost, t, dt);
     for (const x of T.calf) x.set(th.calf, t, dt);
     for (const x of T.sole) x.set(th.sole, t, dt);
     this.thrustLight.intensity = (th.main + th.sole * 0.4) * 45 * (0.85 + Math.random() * 0.3);
