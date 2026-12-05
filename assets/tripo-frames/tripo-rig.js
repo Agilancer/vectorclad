@@ -94,7 +94,7 @@ export function skinToRig(model, root, K, bind, { outline = 0.004 } = {}) {
 }
 
 const outlines = new Map();
-function outlineMaterial(t) {
+export function outlineMaterial(t) {
   if (!outlines.has(t)) {
     const m = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
     m.onBeforeCompile = (sh) => {

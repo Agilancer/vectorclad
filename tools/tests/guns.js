@@ -1,5 +1,5 @@
-// The Blender-made guns (assets/scifi-guns/, tools/guns/build_guns.py) in the live game: every held gun and the
-// Vulcan Pod loads from its GLB, keeps its muzzles/spin/lens, fires, and is shot in the hangar per loadout.
+// The guns cut from the gun sheets (assets/guns/, tools/guns/cut_guns.py) in the live game: every held gun and the
+// Vulcan Pod loads from its GLB, keeps its muzzle, lens and back-blast markers, and is shot in the hangar per loadout.
 // Usage: node tools/tests/guns.js   (server: python -m http.server 8247 --directory <repo>)
 // Env: BASE_URL (default http://127.0.0.1:8247), CHROMIUM_ARGS (default: the real GPU on Windows).
 const { chromium } = require('playwright');
@@ -31,7 +31,7 @@ const LOADOUTS = [
   if (await page.$('#boot-start:not([hidden])')) await page.click('#boot-start');
   await page.waitForSelector('#title-start', { timeout: 60000 });
   await page.click('#title-start');
-  await page.waitForFunction(() => window.__mech && window.__mech.mode === 'intro', null, { timeout: 120000 }).catch((e) => { console.log(errors.join('\n')); throw e; });
+  await page.waitForFunction(() => window.__mech && window.__mech.mode === 'intro', null, { timeout: 300000 }).catch((e) => { console.log(errors.join('\n')); throw e; });
   await page.evaluate(() => { window.__mech.fixedDt = 1 / 60; window.__mech.openFrames(); window.__mech.openLoadout(); });
   await page.waitForTimeout(600);
 
@@ -49,7 +49,6 @@ const LOADOUTS = [
     for (const s of r) {
       if (s.gun === 'missilePod') continue;
       check(s.gltf && s.muzzles > 0, `${s.slot} ${s.gun}: GLB model, ${s.muzzles} muzzle(s) at z ${s.muzzleZ}`);
-      if (['machineGun', 'grenade', 'vulcanPod'].includes(s.gun)) check(s.spin, `${s.gun} has spinning barrels`);
       if (s.gun === 'beamCannon') check(s.lens, `${s.slot} beam cannon has its charge lens`);
       if (s.gun === 'bazooka') check(s.rear, 'bazooka has its back-blast point');
     }

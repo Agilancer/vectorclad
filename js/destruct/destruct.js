@@ -153,7 +153,7 @@ export class Destruction {
     if (mobile) MAX_BODIES = 36;
     this.scene = scene; this.world = world; this.city = city; this.fx = fx; this.sound = sound; this.renderer = renderer;
     this.M = M;
-    this.G = 9.81 * M * 1.3;
+    this.G = 9.81 * M * 1.9;   // well over 1 g: at this scale a true-to-life fall reads as slow motion
     this.groundY = city.L.curb + 0.01 * M;
     this.structs = [];
     setCeilingScale(M);
@@ -1990,7 +1990,7 @@ export class Destruction {
     const C = b.crushDown, s = C.s, M = this.M;
     if (s.dead || b.s.dead) { b.crushDown = null; return; }
     b.wake();
-    b.v.y += this.G * 0.48 * dt;
+    b.v.y += this.G * 0.42 * dt;   // (a crushing block is held back a little less than half its weight)
     b.v.x *= 1 - 2 * dt; b.v.z *= 1 - 2 * dt;
     b.w.multiplyScalar(1 - 3 * dt);
     C.slow = b.v.y > -0.6 * M ? C.slow + dt : 0;

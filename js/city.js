@@ -353,6 +353,7 @@ export class City {
     this.buildHighway();
     this.buildWaterfront();
     this.buildScenery();
+    this.buildHarbor();
     this.flush();
     this.flushSigns();
     this.buildCars();
@@ -370,26 +371,31 @@ export class City {
       blockW: m(120), blockD: m(64), aveW: m(28), aveWalk: m(5), stW: m(28), stWalk: m(4), curb: m(0.2),
       prom: m(32), water: -m(3), forest: m(190),
     });
-    const NX = 15, NZ = 15, NORTH = 2; // two extra rows of blocks north continue the city past the barrier
+    // The grid: the old 15 x 15 city keeps its block numbers (j, k from 0 to 14), and EXT more blocks ring it on
+    // every side, numbered on from there (j and k from -EXT to 14 + EXT). North of that, NORTH filler rows carry
+    // the city on past the barrier.
+    const EXT = 2, NORTH = 2, NX = 15 + 2 * EXT, NZ = 15 + 2 * EXT;
     const TW = NX * L.blockW + (NX + 1) * L.aveW, TD = NZ * L.blockD + (NZ + 1) * L.stW;
     L.x0 = -TW / 2; L.x1 = TW / 2; L.z0 = -TD / 2; L.z1 = TD / 2;
+    L.jMin = -EXT; L.jMax = 14 + EXT; L.kMin = -EXT; L.kMax = 14 + EXT;
     L.zN = L.z0 - NORTH * (L.blockD + L.stW); // north end of the filler rows
     L.wx = L.x0 - L.forest; // west edge of the land: a forest runs between the city and the west esplanade
     L.aves = [];
     for (let i = 0; i <= NX; i++) {
       const a = L.x0 + i * (L.blockW + L.aveW);
-      L.aves.push({ x0: a, x1: a + L.aveW, r0: a + L.aveWalk, r1: a + L.aveW - L.aveWalk, dir: i % 2 ? 1 : -1 });
+      L.aves.push({ j: i - EXT, x0: a, x1: a + L.aveW, r0: a + L.aveWalk, r1: a + L.aveW - L.aveWalk, dir: i % 2 ? 1 : -1 });
     }
+    L.ave = (j) => L.aves[j + EXT];   // the avenue on the west side of block column j
     L.sts = [];
-    for (let k = -NORTH; k <= NZ; k++) {
-      const a = L.z0 + k * (L.blockD + L.stW);
+    for (let k = L.kMin - NORTH; k <= L.kMax + 1; k++) {
+      const a = L.z0 + (k - L.kMin) * (L.blockD + L.stW);
       L.sts.push({ k, z0: a, z1: a + L.stW, r0: a + L.stWalk, r1: a + L.stW - L.stWalk, dir: k % 2 ? 1 : -1 });
     }
-    L.st = (k) => L.sts[k + NORTH];
+    L.st = (k) => L.sts[k - L.kMin + NORTH];   // the street on the north side of block row k
     L.blocks = [];
-    for (let k = -NORTH; k < NZ; k++) {
-      for (let j = 0; j < NX; j++) {
-        L.blocks.push({ j, k, x0: L.aves[j].x1, x1: L.aves[j + 1].x0, z0: L.st(k).z1, z1: L.st(k + 1).z0, playable: k >= 0 });
+    for (let k = L.kMin - NORTH; k <= L.kMax; k++) {
+      for (let j = L.jMin; j <= L.jMax; j++) {
+        L.blocks.push({ j, k, x0: L.ave(j).x1, x1: L.ave(j + 1).x0, z0: L.st(k).z1, z1: L.st(k + 1).z0, playable: k >= L.kMin });
       }
     }
     // Playable area: the city plus the waterfront on three sides, closed off to the north
@@ -888,7 +894,7 @@ export class City {
     // "Don't block the box" junctions downtown, and manholes / steam vents along the roads
     for (const a of L.aves) {
       for (const s of L.sts) {
-        if (s.k < 0) continue;
+        if (s.k < L.kMin) continue;
         if (r() < 0.12) {
           const t = this.groundTile('box', (a.r0 + a.r1) / 2, (s.r0 + s.r1) / 2, ['asphB23']);
           this.flat(this.groundBuf(t, true), t, a.r0 + m(0.5), s.r0 + m(0.3), a.r1 - m(0.5), s.r1 - m(0.3), y, (x, z) => [(x - a.r0) / (a.r1 - a.r0), (s.r1 - z) / (s.r1 - s.r0)], 1);
@@ -899,7 +905,7 @@ export class City {
           if (z > L.z1) continue;
           const t = this.groundTile('round', x, z, G.manholeRound);
           this.flat(this.groundBuf(t, true), t, x - w / 2, z - w / 2, x + w / 2, z + w / 2, y, (xx, zz) => [(xx - x + w / 2) / w, (z + w / 2 - zz) / w], 2);
-          if (r() < 0.02 && s.k >= 0) this.steam.push({ pos: new V3(x, 0, z), t: r() * 3, stack: false });
+          if (r() < 0.02 && s.k >= L.kMin) this.steam.push({ pos: new V3(x, 0, z), t: r() * 3, stack: false });
         }
       }
     }
@@ -914,20 +920,33 @@ export class City {
       '5,3': 'needle', '6,5': 'plaza', '7,5': 'twist', '9,8': 'park', '4,7': 'green', '9,5': 'twins',
       '6,7': 'gate', '10,3': 'stack', '11,7': 'terraces', '8,9': 'deco', '12,11': 'park', '2,10': 'green', '6,12': 'green',
       '13,4': 'twist', '12,9': 'stack',
+      // The districts round the old city. Midtown, north: a second park with towers on it
+      '7,-2': 'park', '6,-1': 'twins', '8,-1': 'deco', '9,-2': 'twist', '4,-1': 'stack', '11,-1': 'green', '2,-2': 'green',
+      // East side, toward the highway
+      '15,1': 'terraces', '15,5': 'twist', '16,6': 'stack', '15,8': 'park', '16,11': 'green', '15,13': 'deco',
+      // South shore
+      '4,15': 'park', '8,16': 'green', '10,15': 'twins', '13,16': 'green', '1,15': 'green',
+      // West side, by the forest
+      '-1,2': 'green', '-2,7': 'park', '-1,12': 'green', '1,5': 'green',
     };
     // Tall clusters: around the needle and the plaza (north), a second spine to the southeast and a
-    // smaller one beyond it toward the highway
+    // smaller one beyond it toward the highway; then midtown to the north, the east side's towers and a
+    // lower cluster on the south shore
     const tall = (j, k) => {
-      const d1 = Math.hypot(j - 7.2, k - 4.4), d2 = Math.hypot(j - 9.8, k - 7.4), d3 = Math.hypot(j - 12.4, k - 10.6);
-      return Math.max(Math.exp(-d1 * d1 / 7), 0.92 * Math.exp(-d2 * d2 / 6), 0.8 * Math.exp(-d3 * d3 / 4), 0.18);
+      const g = (cj, ck, w, a) => a * Math.exp(-((j - cj) ** 2 + (k - ck) ** 2) / w);
+      return Math.max(g(7.2, 4.4, 7, 1), g(9.8, 7.4, 6, 0.92), g(12.4, 10.6, 4, 0.8),
+        g(7.4, -1.4, 6, 0.95), g(15.4, 5.6, 5, 0.9), g(10.2, 15.2, 4, 0.74), g(2.6, -1.2, 3, 0.7), 0.18);
     };
     // Residential streets: detached houses by the forest on the west side, row houses beyond them
     // and along the south waterfront
     const zone = (j, k) => {
       if (tall(j, k) > 0.45) return null;
-      if (j <= 1) return 'houses';
+      if (j <= -1) return (j + k) % 5 === 0 ? 'rows' : 'houses';
+      if (j <= 1) return k % 3 === 1 ? 'rows' : 'houses';
       if (j <= 3) return k % 4 === 1 ? 'houses' : 'rows';
       if (k >= 13 && j <= 10) return (j + k) % 3 === 0 ? 'houses' : 'rows';
+      if (k >= 15) return (j + k) % 4 === 0 ? 'houses' : 'rows';
+      if (j >= 15 && k >= 10) return (j + k) % 3 === 0 ? null : 'rows';
       return null;
     };
     for (const B of L.blocks) {
@@ -2239,7 +2258,7 @@ export class City {
     const R = STRUCTS.railway, T = STRUCTS.steeltruss;
     const track = pick(rs, R.track), girder = pick(rs, R.girder), col = pick(rs, R.column), bent = pick(rs, R.bent);
     const lattice = pick(rs, R.truss.concat(T.truss)), rail = pick(rs, R.rail);
-    const a = L.aves[6], cx = (a.r0 + a.r1) / 2, hw = m(5), cw = m(0.4), xc = hw - m(0.7);
+    const a = L.ave(6), cx = (a.r0 + a.r1) / 2, hw = m(5), cw = m(0.4), xc = hw - m(0.7);
     // Bents carry a cap beam (yb - 1 m to yb), lattice girders (yb to yl) and the deck slab (yl to yt)
     const yb = m(14.5), yl = m(16.5), yt = m(17), yr = yt + m(1.2);
     const z0 = L.zN + m(20), z1 = L.z1 - m(14), n = Math.round((z1 - z0) / m(15)), sp = (z1 - z0) / n;
@@ -2501,10 +2520,35 @@ export class City {
       this.wall(fs, 'walls51', xe, edge === 'e' ? z1 : z0, xe, edge === 'e' ? z0 : z1, L.water, 0, m(3), m(3), { ao: false });
       this.wall(fs, 'walls51', x0, z1, x1, z1, L.water, 0, m(3), m(3), { ao: false });
     }
-    skyline(L.wx - m(1150), L.wx - m(700), L.zN - m(300), L.z1 + m(500), 45, 30, 230);
-    skyline(L.x1 + m(650), L.x1 + m(1100), L.zN - m(200), L.z1 + m(300), 40, 15, 150);
-    skyline(L.x0 + m(60), L.x1 - m(60), L.zN - m(500), L.zN - m(60), 60, 20, 120);
-    skyline(L.x0 + m(100), L.x1 - m(100), L.zN - m(1500), L.zN - m(500), 70, 40, 280);
+    skyline(L.wx - m(1150), L.wx - m(720), L.zN - m(300), L.z1 + m(500), 70, 30, 230);
+    skyline(L.wx - m(1700), L.wx - m(1150), L.zN - m(600), L.z1 + m(600), 40, 60, 300);
+    skyline(L.x1 + m(680), L.x1 + m(1100), L.zN - m(200), L.z1 + m(300), 64, 15, 170);
+    skyline(L.x1 + m(1100), L.x1 + m(1700), L.zN - m(500), L.z1 + m(400), 36, 50, 260);
+    skyline(L.x0 + m(60), L.x1 - m(60), L.zN - m(500), L.zN - m(60), 90, 20, 130);
+    skyline(L.x0 + m(100), L.x1 - m(100), L.zN - m(1500), L.zN - m(500), 100, 40, 290);
+    // Between the towers: low blocks as plain massing, a park along each far shore and its tree line
+    const MASS = [[0.46, 0.43, 0.39], [0.38, 0.27, 0.23], [0.52, 0.5, 0.47], [0.31, 0.33, 0.37], [0.42, 0.37, 0.31], [0.27, 0.28, 0.31]];
+    const GREEN = [[0.16, 0.34, 0.14], [0.2, 0.4, 0.16], [0.13, 0.28, 0.15], [0.24, 0.42, 0.2]];
+    const fill = (x0, x1, z0, z1, n) => {
+      for (let i = 0; i < n; i++) {
+        const w = m(24 + r() * 60), d = m(20 + r() * 46), h = m(9 + r() * r() * 46), x = x0 + r() * (x1 - x0), z = z0 + r() * (z1 - z0), c = pick(r, MASS), k = 0.85 + r() * 0.3;
+        this.prop('box', x, h / 2, z, w, h, d, [c[0] * k, c[1] * k, c[2] * k], 0, 0, 0, 'far');
+        if (r() < 0.35) this.prop('box', x + w * 0.15, h + m(2), z, w * 0.4, m(4), d * 0.4, [0.3, 0.31, 0.33], 0, 0, 0, 'far');
+      }
+    };
+    const park = (x0, x1, z0, z1, n) => {
+      this.flat(fg, 'grass01', x0, z0, x1, z1, m(0.3), (x, z) => [x / m(40), -z / m(40)], 0, [0.7, 0.86, 0.66]);
+      for (let i = 0; i < n; i++) {
+        const x = x0 + r() * (x1 - x0), z = z0 + r() * (z1 - z0), h = m(11 + r() * 12), c = pick(r, GREEN);
+        if (r() < 0.3) this.prop('cone', x, h * 0.55, z, h * 0.3, h * 1.1, h * 0.3, c, 0, 0, 0, 'far');
+        else this.prop('ico', x, h * 0.62, z, h * 0.5, h * 0.62, h * 0.5, c, r() * 3, 0, 0, 'far');
+      }
+    };
+    fill(L.wx - m(1900), L.wx - m(790), L.zN - m(900), L.z1 + m(650), 420);
+    fill(L.x1 + m(740), L.x1 + m(1900), L.zN - m(900), L.z1 + m(450), 420);
+    fill(L.wx - L.prom, L.x1 + L.prom, L.zN - m(1900), L.zN - m(70), 520);
+    park(L.wx - m(780), L.wx - m(648), L.zN - m(900), L.z1 + m(690), 300);
+    park(L.x1 + m(608), L.x1 + m(735), L.zN - m(900), L.z1 + m(490), 300);
     // The skyline's tallest, far to the north: a supertall twisting a quarter turn as it rises
     this.cur = 'far';
     const ex = L.x0 + (L.x1 - L.x0) * 0.62, ez = L.zN - m(2200);
@@ -2713,6 +2757,175 @@ export class City {
       }
       if (i < n) this.card(bal, x + pw / 2, z, x + sp - pw / 2, z, y0, y0 + h, h * cell(bal).aspect);
     }
+  }
+
+  // ---- the harbor ---------------------------------------------------------------
+
+  /**
+   * The working harbor round the city, past where the frame can walk: finger piers off the south shore with
+   * container stacks, transit sheds, gantry cranes and cargo ships alongside; ferry piers on the east river; a
+   * marina off the west esplanade; and ships at anchor out in the roads. Plain painted massing, no collision.
+   */
+  buildHarbor() {
+    const L = this.L, m = (x) => this.m(x), r = mulberry(2090), y0 = L.curb, W = L.water;
+    this.noOwners = true;
+    const save = this.colliders.length;
+    const BOXES = [[0.42, 0.08, 0.06], [0.07, 0.17, 0.36], [0.6, 0.3, 0.04], [0.1, 0.26, 0.14], [0.5, 0.5, 0.48], [0.3, 0.06, 0.17], [0.05, 0.22, 0.27], [0.62, 0.5, 0.08]];
+    const STEEL = [0.2, 0.21, 0.23], CRANE = [0.8, 0.3, 0.04], WHITE_ = [0.9, 0.9, 0.88];
+    const box = (x, y, z, sx, sy, sz, c, ry = 0) => this.prop('box', x, y, z, sx, sy, sz, c, ry, 0, 0, this.cur);
+    /** A pier from (x, z) running `len` along (dx, dz), `wid` across: deck, stone sides */
+    const pier = (x, z, dx, dz, len, wid) => {
+      const ex = x + dx * len, ez = z + dz * len, hx = Math.abs(dz) * wid / 2, hz = Math.abs(dx) * wid / 2;
+      const x0 = Math.min(x, ex) - hx, x1 = Math.max(x, ex) + hx, z0 = Math.min(z, ez) - hz, z1 = Math.max(z, ez) + hz;
+      this.cur = this.chunkOf((x0 + x1) / 2, (z0 + z1) / 2);
+      this.flat(this.buf('ground', this.cur), 'paveB30', x0, z0, x1, z1, y0, (u, v) => [u / m(8), -v / m(8)], 0, [0.8, 0.8, 0.8]);
+      const sb = this.buf('surface', this.cur);
+      for (const [ax, az, bx, bz] of [[x0, z0, x0, z1], [x0, z1, x1, z1], [x1, z1, x1, z0], [x1, z0, x0, z0]]) this.wall(sb, 'walls51', ax, az, bx, bz, W, y0, m(2.8), m(2.8), { ao: false });
+      // Bollards down both long edges
+      for (let t = m(8); t < len; t += m(16)) for (const s of [-1, 1]) {
+        this.prop('cyl6', x + dx * t + s * Math.abs(dz) * (wid / 2 - m(1)), y0 + m(0.5), z + dz * t + s * Math.abs(dx) * (wid / 2 - m(1)), m(0.5), m(1), m(0.5), STEEL, 0, 0, 0, this.cur);
+      }
+      return { x0, x1, z0, z1 };
+    };
+    /** A block of stacked containers, long side along the pier */
+    const stacks = (cx, cz, rows, cols, alongX) => {
+      const cl = m(12.2), cw = m(2.5), ch = m(2.6);
+      for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+        const high = Math.floor(r() * 4.6);
+        for (let k = 0; k < high; k++) {
+          const a = (i - (rows - 1) / 2) * (cl + m(0.6)), b = (j - (cols - 1) / 2) * (cw + m(0.3)), c = pick(r, BOXES), sh = 0.8 + r() * 0.35;
+          box(cx + (alongX ? a : b), y0 + ch * (k + 0.5), cz + (alongX ? b : a), alongX ? cl : cw, ch * 0.96, alongX ? cw : cl, [c[0] * sh, c[1] * sh, c[2] * sh]);
+        }
+      }
+    };
+    /** A transit shed: long walls, a shallow gable, doors down the side */
+    const shed = (cx, cz, len, wid, alongX) => {
+      const h = m(9), c = pick(r, [[0.55, 0.3, 0.24], [0.5, 0.52, 0.5], [0.36, 0.42, 0.46]]);
+      const sx = alongX ? len : wid, sz = alongX ? wid : len;
+      box(cx, y0 + h / 2, cz, sx, h, sz, c);
+      for (const s of [-1, 1]) {
+        const g = new THREE.Euler(alongX ? s * 0.32 : 0, 0, alongX ? 0 : -s * 0.32);
+        _q.setFromEuler(g);
+        this.propQ('box', _c.set(cx + (alongX ? 0 : s * wid * 0.25), y0 + h + wid * 0.08, cz + (alongX ? s * wid * 0.25 : 0)), _q, _s.set(alongX ? len * 1.02 : wid * 0.54, m(0.4), alongX ? wid * 0.54 : len * 1.02), [0.3, 0.32, 0.34], this.cur);
+      }
+      for (let t = -len / 2 + m(8); t < len / 2 - m(4); t += m(14)) for (const s of [-1, 1]) {
+        box(cx + (alongX ? t : s * (wid / 2 + m(0.05))), y0 + m(2.6), cz + (alongX ? s * (wid / 2 + m(0.05)) : t), alongX ? m(6) : m(0.2), m(5.2), alongX ? m(0.2) : m(6), [0.16, 0.17, 0.19]);
+      }
+    };
+    /** A ship-to-shore gantry crane straddling the quay at (x, z), its boom out over the water toward (bx, bz) */
+    const gantry = (x, z, bx, bz) => {
+      const H = m(46), gauge = m(22), span = m(16), ry = Math.atan2(bx, bz);
+      const P = (a, b) => [x + bx * a + bz * b, z + bz * a - bx * b];   // a: along the boom, b: along the quay
+      for (const a of [-gauge / 2, gauge / 2]) for (const b of [-span / 2, span / 2]) { const [px, pz] = P(a, b); box(px, y0 + H / 2, pz, m(2.6), H, m(2.6), CRANE); }
+      for (const b of [-span / 2, span / 2]) { const [px, pz] = P(0, b); box(px, y0 + H * 0.45, pz, m(1.2), m(1.2), gauge, CRANE, ry); box(px, y0 + H, pz, m(1.6), m(1.6), gauge, CRANE, ry); }
+      for (const a of [-gauge / 2, gauge / 2]) { const [px, pz] = P(a, 0); box(px, y0 + H, pz, span, m(1.4), m(1.4), CRANE, ry); }
+      const [mx, mz] = P(m(20), 0);
+      box(mx, y0 + H + m(2.2), mz, m(5.5), m(4.2), m(86), CRANE, ry);                       // the boom
+      const [ax, az] = P(-m(4), 0);
+      box(ax, y0 + H + m(15), az, m(2), m(27), m(2), CRANE);                             // the A-frame over the legs
+      const [tx, tz] = P(m(22), 0);
+      box(tx, y0 + H + m(15), tz, m(0.5), m(0.5), m(58), STEEL, ry);
+      this.prop('box', tx, y0 + H + m(15), tz, m(0.5), m(0.5), m(58), STEEL, ry, -0.42, 0, this.cur);   // forestay
+      const [cx, cz] = P(m(8), 0);
+      box(cx, y0 + H - m(1.6), cz, m(5), m(3.4), m(6), WHITE_, ry);                     // machinery house and cab
+      const [hx, hz] = P(m(34), 0);
+      box(hx, y0 + H - m(8), hz, m(0.3), m(13), m(0.3), STEEL);
+      box(hx, y0 + H - m(15.5), hz, m(2.6), m(2.6), m(12.2), pick(r, BOXES), ry);       // a box on the hook
+      this.prop('ico', x, y0 + H + m(29), z, m(0.9), m(0.9), m(0.9), [2.4, 0.3, 0.2], 0, 0, 0, this.cur);
+    };
+    /** A cargo ship, bow toward (dx, dz) */
+    const ship = (x, z, dx, dz, len, laden = true, hull = pick(r, [[0.5, 0.1, 0.08], [0.08, 0.14, 0.26], [0.12, 0.13, 0.14], [0.1, 0.28, 0.24]])) => {
+      this.cur = 'far';
+      len *= 1.3;
+      const beam = len * 0.15, free = m(9), ry = Math.atan2(dx, dz);
+      box(x, W + free / 2 - m(1), z, beam, free + m(2), len * 0.86, hull, ry);
+      box(x, W + m(0.7), z, beam * 1.01, m(1.6), len * 0.862, [0.45, 0.1, 0.08], ry);                         // boot topping
+      this.prop('cone4', x + dx * len * 0.5, W + free / 2 - m(1), z + dz * len * 0.5, beam * 0.71, len * 0.16, (free + m(2)) * 0.71, hull, ry + Math.PI / 4, Math.PI / 2, 0, 'far');
+      const sx = x - dx * len * 0.34, sz = z - dz * len * 0.34;
+      box(sx, W + free + m(7), sz, beam * 0.8, m(14), len * 0.1, WHITE_, ry);                                    // the house
+      box(sx, W + free + m(15), sz, beam * 1.05, m(2.6), len * 0.05, WHITE_, ry);                                // bridge wings
+      this.prop('cyl', sx - dx * len * 0.045, W + free + m(17), sz - dz * len * 0.045, m(2.4), m(8), m(2.4), [0.75, 0.2, 0.12], 0, 0, 0, 'far');
+      // Deck cranes on the centerline
+      for (const t of [-0.1, 0.16, 0.38]) {
+        const kx = x + dx * len * t, kz = z + dz * len * t;
+        this.prop('cyl6', kx, W + free + m(9), kz, m(1.3), m(18), m(1.3), [0.82, 0.74, 0.3], 0, 0, 0, 'far');
+        this.prop('box', kx + dx * m(9), W + free + m(19), kz + dz * m(9), m(1.2), m(1.2), m(22), [0.82, 0.74, 0.3], ry, -0.35, 0, 'far');
+      }
+      if (laden) for (let i = 0; i < 9; i++) for (let j = -2; j <= 2; j++) {
+        const high = 1 + Math.floor(r() * 3.5), t = -0.22 + i * 0.078;
+        for (let k = 0; k < high; k++) {
+          const c = pick(r, BOXES);
+          box(x + dx * len * t + dz * j * m(2.9), W + free + m(1.3) + k * m(2.6), z + dz * len * t - dx * j * m(2.9), m(2.6), m(2.5), len * 0.07, c, ry);
+        }
+      }
+    };
+
+    // South shore: finger piers, container yards, sheds and cranes, a ship alongside every other pier
+    const Z1 = L.z1 + L.prom, X0 = L.wx - L.prom, X1 = L.x1 + L.prom;
+    const n = 7, sp = (L.x1 - L.x0) / n;
+    for (let i = 0; i < n; i++) {
+      const x = L.x0 + (i + 0.5) * sp + m((r() - 0.5) * 30), len = m(150 + r() * 270), wid = m(46 + r() * 18);
+      const A = pier(x, Z1, 0, 1, len, wid);
+      // Light masts down the middle
+      for (let z = Z1 + m(30); z < Z1 + len; z += m(70)) {
+        this.prop('pole', x, y0 + m(13), z, m(0.3), m(26), m(0.3), STEEL, 0, 0, 0, this.cur);
+        box(x, y0 + m(26), z, m(5), m(0.5), m(1.2), [1.5, 1.45, 1.2]);
+      }
+      if (i % 3 === 1) {
+        shed(x - wid * 0.2, Z1 + len * 0.4, len * 0.6, wid * 0.42, false);
+        for (let z = Z1 + m(24); z < Z1 + len * 0.7; z += m(30)) stacks(x + wid * 0.3, z, 2, 3, false);
+        stacks(x, Z1 + len * 0.86, 2, 6, false);
+        gantry(A.x1 - m(13), Z1 + len * 0.8, 1, 0);
+      } else {
+        for (let z = Z1 + m(26); z < Z1 + len - m(24); z += m(30)) stacks(x + m((r() - 0.5) * 6), z, 2, 4 + Math.floor(r() * 4), false);
+        gantry(A.x1 - m(13), Z1 + len * (0.35 + r() * 0.1), 1, 0);
+        if (len > m(280)) gantry(A.x1 - m(13), Z1 + len * 0.72, 1, 0);
+      }
+      if (i % 2 === 0) ship(A.x1 + m(22), Z1 + len * 0.52, 0, i % 4 ? 1 : -1, m(170 + r() * 50));
+    }
+    // East river: three shorter piers with sheds, and a ferry at one
+    for (let i = 0; i < 3; i++) {
+      const z = L.z0 + (L.z1 - L.z0) * (0.5 + i * 0.16), len = m(120 + r() * 50), wid = m(36);
+      pier(X1, z, 1, 0, len, wid);
+      shed(X1 + len * 0.5, z, len * 0.66, wid * 0.56, true);
+      if (i === 1) ship(X1 + len * 0.5, z + wid / 2 + m(13), -1, 0, m(74), false, [0.86, 0.86, 0.84]);
+    }
+    // West esplanade: a marina of timber jetties and small boats
+    const TIMBER = [0.36, 0.27, 0.19];
+    for (let i = 0; i < 4; i++) {
+      const z = L.z0 + (L.z1 - L.z0) * (0.2 + i * 0.2), len = m(64);
+      this.cur = this.chunkOf(X0 - len / 2, z);
+      box(X0 - len / 2, y0 - m(1.2), z, len, m(0.4), m(3.4), TIMBER);
+      for (let t = m(6); t < len; t += m(9)) {
+        for (const s of [-1, 1]) {
+          this.prop('cyl6', X0 - t, (W + y0) / 2 - m(0.6), z + s * m(1.7), m(0.28), y0 - W, m(0.28), TIMBER, 0, 0, 0, this.cur);
+          if (r() < 0.85) {
+            const bz = z + s * m(6.2), c = pick(r, [[0.92, 0.92, 0.9], [0.14, 0.24, 0.42], [0.6, 0.14, 0.1], [0.9, 0.86, 0.7]]), bl = m(7 + r() * 5);
+            box(X0 - t, W + m(0.5), bz, m(2.6), m(1.3), bl, c);
+            box(X0 - t, W + m(1.6), bz - s * bl * 0.12, m(1.9), m(1.1), bl * 0.36, WHITE_);
+            if (r() < 0.5) this.prop('pole', X0 - t, W + m(6), bz, m(0.09), m(10), m(0.09), [0.8, 0.8, 0.8], 0, 0, 0, this.cur);
+          }
+        }
+      }
+    }
+    // A rubble breakwater off the southeast corner, with a light on its head
+    const ROCK = [0.34, 0.33, 0.31];
+    this.cur = 'far';
+    for (let i = 0; i < 46; i++) {
+      const f = i / 45, bx = L.x1 + m(120) - f * m(520), bz = Z1 + m(520) + Math.sin(f * 2.2) * m(120);
+      this.prop('ico', bx + m((r() - 0.5) * 8), W + m(1.5), bz + m((r() - 0.5) * 8), m(9 + r() * 5), m(4 + r() * 2.5), m(9 + r() * 5), ROCK, r() * 6, 0, 0, 'far');
+    }
+    this.prop('cyl', L.x1 + m(120), W + m(10), Z1 + m(520), m(2.2), m(14), m(2.2), [0.9, 0.9, 0.88], 0, 0, 0, 'far');
+    this.prop('ico', L.x1 + m(120), W + m(18), Z1 + m(520), m(1.6), m(1.6), m(1.6), [0.3, 2.4, 0.5], 0, 0, 0, 'far');
+    // Ships at anchor and under way in the roads
+    for (let i = 0; i < 6; i++) {
+      const a = r() * 6.28;
+      ship(L.x0 + (L.x1 - L.x0) * (0.05 + i * 0.19) + m((r() - 0.5) * 200), Z1 + m(620 + r() * 900), Math.cos(a), Math.sin(a), m(150 + r() * 110), r() < 0.75);
+    }
+    ship(X1 + m(330), L.z0 + (L.z1 - L.z0) * 0.3, 0, 1, m(120), true);
+    ship(X0 - m(340), L.z0 + (L.z1 - L.z0) * 0.62, 0, -1, m(96), false, [0.86, 0.86, 0.84]);
+    this.colliders.length = save;
+    this.noOwners = false;
   }
 
   // ---- finish ----------------------------------------------------------------

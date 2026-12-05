@@ -26,6 +26,8 @@ function rayEnters(o, d, mn, mx, max) {
 export const STEP = 0.7;
 
 export const SUN_DIR = new V3(-0.5, 0.66, 0.42).normalize();
+// The shadow map's own right and up, across the sun's direction
+const SUN_R = new V3(0, 1, 0).cross(SUN_DIR).normalize(), SUN_U = SUN_DIR.clone().cross(SUN_R), _sun = new V3();
 
 // ---------------------------------------------------------------------------
 // Haze
@@ -618,7 +620,10 @@ export class World {
     if (this.train) this.train.update(dt, c);
     this.sky.material.uniforms.uTime.value += dt;
     // Keep the shadow frustum centered on the player, far enough back to catch the tall towers
-    this.sun.position.copy(player).addScaledVector(SUN_DIR, 700);
-    this.sun.target.position.copy(player);
+    // It moves a whole shadow texel at a time, so shadow edges hold still as the player moves
+    const t = 160 / this.sun.shadow.mapSize.x, a = player.dot(SUN_R), b = player.dot(SUN_U);
+    _sun.copy(player).addScaledVector(SUN_R, Math.round(a / t) * t - a).addScaledVector(SUN_U, Math.round(b / t) * t - b);
+    this.sun.position.copy(_sun).addScaledVector(SUN_DIR, 700);
+    this.sun.target.position.copy(_sun);
   }
 }
