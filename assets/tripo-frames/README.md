@@ -130,6 +130,16 @@ The weapons update after the pose (`js/main.js`), so rounds, rockets and beams l
 that frame draws it, even in a dash; a shot's kick shows from the next frame. Muzzle flashes ride the
 frame's velocity (`weapons.carrier`), so they stay on the muzzle instead of being left behind.
 
+The chase camera looks over the right shoulder, further out and higher on a bigger frame (`rise`). A
+wall on that side pulls the offset in, and then the camera sits straight behind the backpack, where a
+heavy frame's back pylons hide the gun arm. So the frame's parts behind its right shoulder are dithered
+thin in a window round the gun arm on screen, from the shoulder out to the muzzle (`js/backFade.js`):
+from a fifth of the offset lost to three fifths, up to 85% of their pixels drop out, the gun and its
+hand show through the pylons, and the rest of the frame stays solid. With the full offset (the open
+ground) nothing fades. Raising the camera instead pushes the frame off the bottom of the screen (its
+pitch is the aim), and on the left shoulder the body hides the right hand. A frame walked nose-first
+into a wall still has its gun inside the wall, where no camera can show it.
+
 `tools/tests/aim.js` measures each barrel against the aim point on every frame of a burst (the shot's own
 frame included) and after it, and fires Vanguard, Auric and Cobalt (`CHASE`) at the real crosshair
 standing, dashing forward and sideways, and in the air with the barrels drawn in the game view. As it
