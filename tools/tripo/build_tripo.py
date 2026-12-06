@@ -10,7 +10,8 @@
 #      box stays with the chest (the models are T-posed with the two fused), and the backpack is bound to the chest;
 #   3. the weights are hardened, so armor stays rigid and only a narrow band at each joint flexes;
 #   4. marker bones are added for the thrusters and the weapon mounts, found on the mesh, and a small rocket cone
-#      is modeled at every back and calf thruster, so each plume leaves a nozzle (the Viridian also gets fin flares);
+#      is modeled at every calf thruster, so each plume leaves a nozzle (the back thrusters get the game's gimballed
+#      nozzle from build_backparts.py instead; the Viridian also gets fin flares);
 #   5. textures are resized (base color 2K, normal and roughness/metal 1K) and saved as JPEG in the GLB; the pilot
 #      also gets an emissive map of its red piping and visor.
 # js/tripoRig.js binds the result to the rig by joint name.
@@ -366,12 +367,13 @@ def build(key, x=0.0):
   }
 
   if cut:
-    # Rocket cones at the back and calf thrusters, sized like the plumes the game lights there (tripo-mech.js:
-    # a plume starts 1.2 nozzle sizes out from its marker), in the model's own dark metal
+    # Rocket cones at the calf thrusters, sized like the plumes the game lights there (tripo-mech.js: a plume starts
+    # 1.2 nozzle sizes out from its marker), in the model's own dark metal. The back thrusters (main and vernier) get
+    # the gimballed nozzle from tools/tripo/build_backparts.py in the game instead, so they have no cone here.
     sample = [tuple(l[uv].uv) for i, f in enumerate(bm.faces) if i % 5 == 0 and f not in capped for l in f.loops]
     metal = armor_texel(lum, sample, 0.34)
     big = 1 + 0.35 * P.get('w', 0)
-    for name, size, joint in (('thr_main', 0.44, 'chest'), ('thr_vern', 0.16, 'chest'), ('thr_calf', 0.1, 'knee')):
+    for name, size, joint in (('thr_calf', 0.1, 'knee'),):
       at, d = markers[name]
       for sx in (1, -1):
         g = new[joint if joint == 'chest' else f"{joint}_{'L' if sx > 0 else 'R'}"]

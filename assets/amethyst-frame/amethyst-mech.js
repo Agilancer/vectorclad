@@ -157,7 +157,7 @@ export class AmethystMech extends Mech {
     const lift = 0.2 * (1 - w.crouch) * (1 - 0.6 * w.dash);
     this.waist.rotation.x -= lift;
     this.head.rotation.x += lift * 0.7;
-    this.arms.forEach((A, i) => { A.sh.rotation.x += lift * w.aim[i]; });
+    this.arms.forEach((A, i) => { A.sh.rotation.x += lift * w.hold[i]; });
     this.followParts(dt);
     this.swingPylons(dt);
     this.root.updateMatrixWorld(true);

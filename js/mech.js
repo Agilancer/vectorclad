@@ -26,6 +26,14 @@ const GAIT = {
   settleTime: 0.42, // duration of a settling step
 };
 const LEG_SIDE = [-1, 1];
+// The flying ready pose: the upper arm's pitch forward from hanging (before the waist's lean is taken off), how far it
+// swings in across the chest, and the elbow's bend. Upper arm plus elbow puts the barrel a little under the horizon.
+const READY = { sh: -0.78, in: 0.2, el: -0.62 };
+// The most the aim solve turns a shoulder past the posed arm, so a target behind the frame can't wrench the arm round
+const AIM_REACH = 1.5;
+// How far a shot's kick lifts the muzzle off the aim line, per unit of recoil (radians), and the most it lifts: about
+// 2.3 degrees for a beam rifle shot, 3.4 at most. The rest of the kick is the gun sliding back along its line (finishArms).
+const RECOIL_LIFT = 0.04, RECOIL_LIFT_MAX = 0.06;
 // Standing foot spots relative to the hips, [right, left]: staggered, left foot forward
 const IDLE_FEET = [new THREE.Vector3(-1.1, 0, -0.7), new THREE.Vector3(1.16, 0, 0.92)];
 const _q1 = new THREE.Quaternion();
@@ -190,6 +198,9 @@ function getNozzleKit(glowTex) {
 const _a = new V3();
 const _b = new V3();
 const _up = new V3(0, 1, 0);
+// aimArms()
+const _ap = new V3(), _af = new V3(), _ad = new V3(), _as = new V3(), _at = new V3(), _ax = new V3(1, 0, 0);
+const _aq = new THREE.Quaternion(), _aq0 = new THREE.Quaternion(), _aqp = new THREE.Quaternion(), _aqi = new THREE.Quaternion(), _aqt = new THREE.Quaternion();
 
 export class Thruster {
   /**
@@ -293,7 +304,7 @@ export class Thruster {
     if (!on) return;
     const s = this.size;
     const flick = 0.9 + Math.random() * 0.2;
-    const len = s * (1.2 + 9 * level) * flick;
+    const len = s * (1.2 + 9 * level) * flick * (this.reach || 1);   // reach: a frame can run its plumes longer than its nozzles are wide
     this.plume.scale.set(1, len, 1);
     this.plume.material.uniforms.uWidth.value = s * (1.0 + 0.3 * level);
     this.shell.scale.set(s * (0.9 + 0.25 * level), len * 0.5, s * (0.9 + 0.25 * level));
@@ -429,8 +440,18 @@ export class Mech {
     this.thrusters = { main: [], vern: [], calf: [], sole: [] };
     this.pistons = [];
     this.mounts = {};
-    this.w = { gait: 0, air: 0, dash: 0, crouch: 0, aim: [0, 0], shield: 0, reload: [0, 0], recoil: [0, 0], legYaw: 0, twist: 0 };
+    // hold: how far each arm is up in a firing pose, aimed or at the flying ready (a frame's own posture on top of
+    // animate() keeps those arms level by it)
+    this.w = { gait: 0, air: 0, dash: 0, crouch: 0, aim: [0, 0], hold: [0, 0], shield: 0, reload: [0, 0], recoil: [0, 0], kick: [0, 0], legYaw: 0, twist: 0 };
     this.prevCos = 1;
+    // The aiming arms are solved onto the target last, after the whole pose including whatever a frame's own animate()
+    // adds on top of this one (an upright stance, a dash lean): see finishArms()
+    const animate = this.animate;
+    this.animate = (dt, st) => {
+      const res = animate.call(this, dt, st);
+      this.finishArms(dt, st);
+      return res;
+    };
 
     const root = (this.root = new THREE.Group());
     const body = (this.body = new THREE.Group());
@@ -1042,6 +1063,9 @@ export class Mech {
       w.aim[i] = damp(w.aim[i], st.aim[i], st.aim[i] > w.aim[i] ? 11 : 4, dt);
       w.reload[i] = damp(w.reload[i], st.reload[i] ? 1 : 0, 8, dt);
       w.recoil[i] = st.recoil[i];
+      // The kick's running level: under sustained fire (a beam held on, a machine gun) the lift rides on top of it,
+      // so the muzzle shakes about the aim line instead of sitting above it
+      w.kick[i] += (w.recoil[i] - w.kick[i]) * (1 - Math.exp(-4 * dt));
     }
     const g = w.gait, t = st.time;
     // How much of the standing idle stance shows through
@@ -1139,9 +1163,13 @@ export class Mech {
     this.head.rotation.z = 0.04 * idle;
 
     // --- arms ---
+    // In the air or a dash the guns come up to a high ready: upper arms forward, elbows bent, barrels level just under
+    // the horizon, so a trigger pull only has to lift them onto the target (the arms used to stream out behind, where no
+    // gun could fire from). The shield arm holds its guard. Both are set against the waist's lean so they stay level.
+    const fly = Math.max(w.air, w.dash), lean = this.waist.rotation.x;
     for (let i = 0; i < 2; i++) {
       const A = this.arms[i], s = A.s;
-      const swing = -Math.sin(this.armPhase + (i === 0 ? 0 : Math.PI)) * 0.28 * W * (1 - w.dash);
+      const swing = -Math.sin(this.armPhase + (i === 0 ? 0 : Math.PI)) * 0.28 * W * (1 - fly);
       const isShield = i === 1 && st.hasShield;
       let shx = 0.05 + swing, shy = 0, shz = s * (0.2 + 0.16 * idle), elx = isShield ? -1.2 : -0.75;
       // Idle: rifle at low ready across the body; shield arm in a guard
@@ -1151,8 +1179,12 @@ export class Mech {
         shx += (-0.5 - shx) * idle; shy += (-s * 0.34 - shy) * idle; elx += (-0.9 - elx) * idle;
       }
       shx += breath * 0.02 * idle;
-      shx += (0.35 - shx) * w.dash * 0.8;
-      shz += s * 0.25 * w.air;
+      if (isShield) {
+        shx += (-0.02 - lean - shx) * fly; shy += (-s * 0.14 - shy) * fly; shz += (s * 0.1 - shz) * fly; elx += (-1.2 - elx) * fly;
+      } else {
+        shx += (READY.sh - lean - shx) * fly; shy += (-s * READY.in - shy) * fly; shz += (s * 0.1 - shz) * fly; elx += (READY.el - elx) * fly;
+      }
+      w.hold[i] = Math.max(w.aim[i], fly);
       const a = w.aim[i];
       const aimX = -Math.PI / 2 - st.aimPitch - this.waist.rotation.x + 0.06;
       shx += (aimX - shx) * a;
@@ -1168,11 +1200,11 @@ export class Mech {
       const r = w.reload[i];
       shx += (0.15 - shx) * r;
       elx += (-1.7 - elx) * r;
-      shx -= w.recoil[i] * 0.22;
-      elx -= w.recoil[i] * 0.4;
+      // (recoil goes on in finishArms(), around the aim solve: folded in before it, so the solve slides the gun back
+      // along its line, and a small lift after it)
       A.sh.rotation.set(shx, shy, shz);
       A.elbow.rotation.x = elx;
-      A.hand.rotation.x = -0.05 + w.recoil[i] * 0.15;
+      A.hand.rotation.x = -0.05;
       A.pauldron.rotation.x = -shx * 0.4;
     }
 
@@ -1193,6 +1225,91 @@ export class Mech {
     for (const pst of this.pistons) pst.update();
 
     return { height, step, soft: !this.walking };
+  }
+
+  /**
+   * Turn each aiming arm at the shoulder so the barrel of the gun it holds runs through st.aimPoint (world space). The
+   * pose only points the arms the aim's general way, from the middle of the chest: the guns hang out at the shoulders,
+   * off to the side of and below that line, so on their own they fire past the crosshair at an angle.
+   * The barrel is a line that passes the shoulder at some offset p (perpendicular to it). Turning the shoulder carries
+   * both round, so the barrel has to point along (target - shoulder - p): each pass turns it that way, and since p is
+   * short next to the distance to the target the next pass only has p's small swing to make up.
+   */
+  aimArms(st) {
+    const P = st.aimPoint;
+    if (!P) return false;
+    let fresh = false;
+    for (let i = 0; i < 2; i++) {
+      // Eased out, so the arm snaps up onto the line and is on it by the time the gun goes off (at an aim of 0.8)
+      const a = 1 - (1 - this.w.aim[i]) ** 3, A = this.arms[i], gun = A.mount.children[0];
+      if (a < 0.01 || !gun) continue;
+      if (!fresh) { this.root.updateMatrixWorld(true); fresh = true; }
+      const muz = gun.userData.muzzle || A.mount;
+      _aq0.copy(A.sh.quaternion);
+      _as.setFromMatrixPosition(A.sh.matrixWorld);
+      _at.subVectors(P, _as);
+      if (_at.lengthSq() < 9) continue;   // the target is at the shoulder: hold the pose
+      for (let k = 0; k < 3; k++) {
+        _af.set(0, 0, 1).transformDirection(muz.matrixWorld);
+        _ap.setFromMatrixPosition(muz.matrixWorld).sub(_as);
+        _ap.addScaledVector(_af, -_ap.dot(_af));          // p: where the barrel's line passes the shoulder
+        _ad.subVectors(_at, _ap).normalize();               // the way the barrel must point
+        if (_af.dot(_ad) > 0.99999) break;
+        // The world turn from the barrel onto that, taken into the shoulder's parent frame
+        A.sh.parent.getWorldQuaternion(_aqp);
+        _aq.setFromUnitVectors(_af, _ad).premultiply(_aqi.copy(_aqp).invert()).multiply(_aqp);
+        A.sh.quaternion.premultiply(_aq);
+        A.sh.updateMatrixWorld(true);
+      }
+      // Weighted by how far the arm is up to aim, and kept within reach
+      const turn = 2 * Math.acos(Math.min(1, Math.abs(_aq0.dot(A.sh.quaternion))));
+      const t = a * Math.min(1, AIM_REACH / Math.max(turn, 1e-6));
+      if (t < 0.999) A.sh.quaternion.slerpQuaternions(_aq0, _aqt.copy(A.sh.quaternion), t);
+    }
+    return fresh;
+  }
+
+  /**
+   * After the pose: each gun's recoil kick, then the aim solve. The kick folds the elbow and breaks the wrist, and the
+   * solve then turns the shoulder to put the barrel back on the target, so the gun slides back along its own line
+   * toward the shoulder instead of flipping up off it. Only a small lift (RECOIL_LIFT) is left on top.
+   */
+  finishArms(dt, st) {
+    const w = this.w;
+    let kicked = false;
+    for (let i = 0; i < 2; i++) {
+      const r = w.recoil[i], A = this.arms[i];
+      if (r < 1e-3) continue;
+      A.elbow.rotation.x -= r * 0.4;
+      A.hand.rotation.x += r * 0.15;
+      kicked = true;
+    }
+    const solved = this.aimArms(st);
+    if (kicked) {
+      if (!solved) this.root.updateMatrixWorld(true);
+      for (let i = 0; i < 2; i++) {
+        const A = this.arms[i], gun = A.mount.children[0];
+        if (w.recoil[i] < 1e-3 || !gun) continue;
+        // About the level line across the barrel, so it is a pitch up whichever way the gun points. Turning at the
+        // shoulder also raises the muzzle, which against a near target adds to the angle: scaled down to match
+        const muz = (gun.userData.muzzle || A.mount).matrixWorld;
+        _af.set(0, 0, 1).transformDirection(muz);
+        _ad.crossVectors(_af, _up);
+        if (_ad.lengthSq() < 1e-6) continue;
+        _ap.setFromMatrixPosition(muz);
+        const arm = _as.setFromMatrixPosition(A.sh.matrixWorld).distanceTo(_ap);
+        const far = st.aimPoint ? Math.max(1, st.aimPoint.distanceTo(_ap)) : Infinity;
+        const lift = Math.min(RECOIL_LIFT_MAX, RECOIL_LIFT * (w.recoil[i] - 0.9 * w.kick[i])) / (1 + arm / far);
+        A.sh.parent.getWorldQuaternion(_aqp);
+        _aq.setFromAxisAngle(_ad.normalize(), lift).premultiply(_aqi.copy(_aqp).invert()).multiply(_aqp);
+        A.sh.quaternion.premultiply(_aq);
+      }
+    }
+    if (!kicked && !solved) return;
+    for (const A of this.arms) if (A.pauldron) A.pauldron.rotation.x = -A.sh.rotation.x * 0.4;
+    if (this.afterArms) this.afterArms(dt, st);
+    this.root.updateMatrixWorld(true);
+    for (const pst of this.pistons) pst.update();
   }
 
   /** Forget planted footholds, e.g. after the mech is moved */

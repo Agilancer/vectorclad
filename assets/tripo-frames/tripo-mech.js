@@ -28,67 +28,141 @@ export const TRIPO_FRAMES = {
 };
 
 /**
- * Back pylons for the frames whose models came without any: cut off a donor frame's model, repainted in the
- * wearer's colors and reshaped a little, so no two frames carry the same pair.
- * from: the donor frame. cut: the donor's pylons are its chest-bound faces behind z, outside |x| and above y (model units).
- * size: [across, up, back] scale. rake, splay: how far they lean back and apart (radians). sink: how far they are
- * pushed into the wearer's back. plate, trim: the wearer's armor and frame colors (linear RGB); the donor's
- * painted plates take `plate` and its bare metal `trim`, each keeping its own shading. gamma < 1 lifts the plates.
+ * Back pylons for the frames whose models came without any: the booster pylon from backparts.glb (modeled in
+ * Blender by tools/tripo/build_backparts.py), painted in the wearer's colors. Each hangs where the model's vernier
+ * sits, and the vernier's nozzle rides in the socket at the back of its root block.
+ * They spread out like wings, not up like ears: a pair of upright blades over the shoulders reads as a rabbit from
+ * the chase camera. size: scale on the model-unit pylon. rake, splay: how far they lean back and out (radians);
+ * twist turns each blade's face outward about its own length. up, out: the hinge's offset from the vernier marker
+ * (model units). plate: the armor; trim: the edges and the band (linear RGB). The plate's color and metalness are the
+ * body's own armor as measured off its texture, over what the baked wear (pylon_wear.png, about 0.62 on average, and
+ * the vertex shading, about 0.9) and pylon_orm.png (metalness about 0.8) multiply in. roughness is the body's divided by
+ * pylon_orm.png's average (about 0.69), which three.js multiplies by it: Auric renders at its body's 0.39. Alabaster's
+ * 0.86 would need more than 1, so it is capped there and renders at about 0.69.
  */
 const PYLONS = {
-  auric: { from: 'azurite', cut: { x: 0.092, y: 0.705, z: -0.098 }, size: [1.0, 1.16, 0.95], rake: 0.3, splay: 0.36, sink: 0.026,
-    plate: [1.5, 0.92, 0.28], trim: [1.25, 0.8, 0.36], gamma: 0.8, metalness: 0.85, roughness: 0.55 },
-  alabaster: { from: 'cobalt', cut: { x: 0.088, y: 0.7, z: -0.125 }, size: [0.84, 1.04, 0.8], rake: 0.1, splay: 0.3, sink: 0.03,
-    plate: [2.6, 2.6, 2.55], trim: [1.7, 1.7, 1.8], gamma: 0.55, metalness: 0.25, roughness: 0.6 },
+  auric: { size: 0.9, rake: 0.9, splay: 1.35, twist: 0.3, up: 0.006, out: 0.004, plate: [0.384, 0.271, 0.106], trim: [0.08, 0.08, 0.087], metalness: 1, roughness: 0.57 },
+  alabaster: { size: 0.94, rake: 0.86, splay: 1.3, twist: 0.3, up: 0.0, out: 0.006, plate: [0.906, 0.917, 0.927], trim: [0.1, 0.1, 0.11], metalness: 0.04, roughness: 1 },
 };
 
-/** The donor's two pylons as static geometries (R then L), each about its own vernier marker, in model units */
-function cutPylons(model, cut) {
-  const g = model.geometry, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, SI = g.attributes.skinIndex, I = g.index;
-  const chest = model.order.indexOf('chest');
-  const inside = (i) => SI.getX(i) === chest && P.getZ(i) < cut.z && Math.abs(P.getX(i)) > cut.x && P.getY(i) > cut.y;
-  return [-1, 1].map((s) => {
-    const o = model.joints['thr_vern_' + (s > 0 ? 'L' : 'R')].p, pos = [], nor = [], uv = [];
-    for (let t = 0; t < I.count; t += 3) {
-      const a = I.getX(t), b = I.getX(t + 1), c = I.getX(t + 2);
-      if (!inside(a) || !inside(b) || !inside(c) || P.getX(a) * s < 0) continue;
-      for (const i of [a, b, c]) { pos.push(P.getX(i) - o.x, P.getY(i) - o.y, P.getZ(i) - o.z); nor.push(N.getX(i), N.getY(i), N.getZ(i)); uv.push(U.getX(i), U.getY(i)); }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.computeBoundingBox(); geo.computeBoundingSphere();
-    return geo;
-  });
+// The pylon's root socket, where the vernier's nozzle sits, and that nozzle's exhaust, in the left pylon's frame
+// (model units; the right one mirrors x). The nozzle's mouth radius over its collar's, from build_backparts.py.
+const SOCKET = new V3(0.005, 0.022, -0.026), SOCKET_R = 0.016, SOCKET_DIR = new V3(0.28, -0.22, -1).normalize();
+const NOZZLE_R = 0.85, COLLAR_R = 0.78;
+// Where a frame's main jets move off the model's marker (model units: out, up, back) so their collars clear its own
+// armor: Viridian's sit hard against the pale brackets inside them
+const JET_SHIFT = { viridian: [0.012, 0, 0] };
+
+let backparts = null;
+/**
+ * The Blender-made back parts, loaded once: { mount, bell, heat, pylon } each a list of { geo, role } (role: the
+ * Blender material, bp_metal, bp_dark, bp_heat, bp_core, bp_plate or bp_trim), `ink`, the pylon welded smooth for its
+ * outline, and the pylon's baked wear maps `wear` and `orm`.
+ */
+function loadBackparts() {
+  backparts = backparts || (async () => {
+    const [{ GLTFLoader }, { mergeVertices }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/utils/BufferGeometryUtils.js')]);
+    const scene = (await new GLTFLoader().loadAsync(new URL('./backparts.glb', import.meta.url).href)).scene;
+    const piece = (name) => {
+      const out = [];
+      scene.getObjectByName(name).traverse((o) => { if (o.isMesh) out.push({ geo: o.geometry, role: o.material.name }); });
+      return out;
+    };
+    const parts = { mount: piece('nozzle_mount'), bell: piece('nozzle_bell'), heat: piece('nozzle_heat'), pylon: piece('pylon') };
+    // One welded copy of the pylon with smooth normals, so its ink outline doesn't crack at the hard edges
+    const flat = parts.pylon.map((p) => { const g = p.geo.clone(); for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k); return g.toNonIndexed(); });
+    const n = flat.reduce((a, g) => a + g.attributes.position.count, 0), pos = new Float32Array(n * 3);
+    let o = 0;
+    for (const g of flat) { pos.set(g.attributes.position.array, o); o += g.attributes.position.array.length; }
+    const all = new THREE.BufferGeometry();
+    all.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    parts.ink = mergeVertices(all, 1e-4);
+    parts.ink.computeVertexNormals();
+    // The pylon's wear, baked in Blender off its own shape: the armor's shade (grime, seams, chipped edges) and its
+    // roughness (green) and metalness (blue). Without them the pylon is flat paint.
+    const tex = (f) => new THREE.TextureLoader().loadAsync(new URL(f, import.meta.url).href).then((t) => {
+      t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
+      return t;
+    });
+    [parts.wear, parts.orm] = await Promise.all([tex('./pylon_wear.png'), tex('./pylon_orm.png')]).catch((e) => { console.warn('pylon wear maps could not load', e); return [null, null]; });
+    return parts;
+  })().catch((e) => { backparts = null; throw e; });
+  return backparts;
 }
 
-/** The donor's material in the wearer's colors: painted plate (saturated) and bare metal (gray) are told apart per texel */
-function repaint(src, P, id) {
-  const m = src.clone();
-  m.name = `tripo_pylon_${id}`;
-  m.color.setRGB(1, 1, 1);
-  m.metalness = P.metalness; m.roughness = P.roughness;
-  const v3 = (c) => `vec3(${c.map((x) => x.toFixed(3)).join(',')})`;
-  m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-  {
-    vec3 c0 = diffuseColor.rgb;
-    float l = dot(c0, vec3(0.299, 0.587, 0.114));
-    float sat = max(c0.r, max(c0.g, c0.b)) - min(c0.r, min(c0.g, c0.b));
-    vec3 plate = pow(vec3(l), vec3(${P.gamma.toFixed(3)})) * ${v3(P.plate)};
-    diffuseColor.rgb = mix(l * ${v3(P.trim)}, plate, smoothstep(0.015, 0.07, sat));
-  }`);
+// The nozzles' metal (vertex colors: gunmetal, steel at the hinge ring, petals heat-tinted to a blued lip; satin, so
+// the bell doesn't read as a chrome lampshade) and the black of their inner walls, shared by every frame
+const NOZZLE = {
+  metal: new THREE.MeshStandardMaterial({ name: 'tripo_nozzle', vertexColors: true, metalness: 0.8, roughness: 0.5, side: THREE.DoubleSide }),
+  dark: new THREE.MeshStandardMaterial({ name: 'tripo_nozzle_dark', color: 0x040405, metalness: 0.3, roughness: 0.85, side: THREE.DoubleSide }),
+};
+
+/**
+ * A pylon's materials in the wearer's colors (the vertex colors shade the armor: a darker chamfer and inner face),
+ * worn by the baked maps
+ */
+function pylonMaterials(Y, id, parts) {
+  const lin = (c) => new THREE.Color().setRGB(...c, THREE.LinearSRGBColorSpace);
+  const worn = { map: parts.wear, roughnessMap: parts.orm, metalnessMap: parts.orm };
+  return {
+    bp_plate: new THREE.MeshStandardMaterial({ name: `tripo_pylon_${id}`, color: lin(Y.plate), vertexColors: true, metalness: Y.metalness, roughness: Y.roughness, ...worn }),
+    bp_trim: new THREE.MeshStandardMaterial({ name: `tripo_pylon_trim_${id}`, color: lin(Y.trim), vertexColors: true, metalness: 0.93, roughness: 0.61, ...worn }),
+    bp_dark: NOZZLE.dark,
+    bp_metal: NOZZLE.metal,
   };
-  m.customProgramCacheKey = () => `tripo-pylon-${id}`;
-  return m;
+}
+
+/**
+ * The collar each frame's nozzles sit in, painted in its armor (linear RGB, measured off the model's texture), then
+ * metalness and roughness: a housing of the frame's own, not a grey part bolted on
+ */
+const COLLARS = {
+  auric: [0.2, 0.145, 0.06, 0.95, 0.4],
+  viridian: [0.074, 0.102, 0.067, 0.75, 0.45],
+  indigo: [0.125, 0.12, 0.181, 0.6, 0.5],
+  azurite: [0.05, 0.075, 0.11, 0.75, 0.45],
+  alabaster: [0.42, 0.425, 0.43, 0.1, 0.7],
+  cobalt: [0.048, 0.068, 0.117, 0.75, 0.45],
+  eclipse: [0.04, 0.04, 0.04, 0.8, 0.45],
+};
+// The collar's own vertex color (STEEL in build_backparts.py, its bolts a little darker), divided back out of the paint
+const STEEL = 0.172;
+function collarMaterial(id) {
+  const c = COLLARS[id];
+  if (!c) return NOZZLE.metal;
+  return new THREE.MeshStandardMaterial({ name: `tripo_nozzle_collar_${id}`, vertexColors: true, color: new THREE.Color().setRGB(c[0] / STEEL, c[1] / STEEL, c[2] / STEEL, THREE.LinearSRGBColorSpace), metalness: c[3], roughness: c[4] });
+}
+
+/** Seat the Blender nozzle in a thruster: the collar fixed in its housing, the bell and its glowing inside in the gimbal */
+function seatNozzle(t, R, parts, collar = NOZZLE.metal) {
+  const k = R / NOZZLE_R;
+  // The flame holder in the throat: dark metal at rest, burning the plume's blue with the thrust (TripoMech.animate)
+  t.coreMat = new THREE.MeshStandardMaterial({ name: 'tripo_nozzle_core', color: 0x08090b, metalness: 0.5, roughness: 0.6, emissive: 0x9fd0ff, emissiveIntensity: 0 });
+  const add = (parent, list, metal = NOZZLE.metal) => {
+    for (const p of list) {
+      const m = new THREE.Mesh(p.geo, p.role === 'bp_heat' ? t.innerMat : p.role === 'bp_core' ? t.coreMat : p.role === 'bp_dark' ? NOZZLE.dark : metal);
+      m.scale.setScalar(k);
+      if (p.role !== 'bp_heat') m.castShadow = m.receiveShadow = true;
+      else m.renderOrder = 4;
+      parent.add(m);
+    }
+  };
+  add(t.group, parts.mount, collar);
+  add(t.gimbal, parts.bell);
+  add(t.gimbal, parts.heat);
+  // The plume leaves the petals' tips and is sized to the mouth
+  t.size = R * 1.25;
+  for (const m of [t.plume, t.shell]) m.position.y = -0.97 * k;
+  t.glow.position.y = -0.99 * k;
+  return k;
 }
 
 export class TripoMech extends Mech {
   static KNEE_OUT = 0.16;
-  // Set per frame by loadTripoFrame(): the loaded model, and the proportions read off it
+  // Set per frame by loadTripoFrame(): the loaded model, the proportions read off it, and the back parts
   static def = null;
   static model = null;
+  static parts = null;
 
   constructor(mats, glowTex) {
     super(mats, glowTex);
@@ -99,13 +173,11 @@ export class TripoMech extends Mech {
       console.warn(`${def.code}: ${def.key}.glb not loaded, showing the stock armor`);
       return;
     }
-    // Strip the stock armor, nozzles and hydraulics: the model brings its own. Joints, sockets and exhaust stay.
+    // Strip the stock armor, nozzles and hydraulics: the model brings its own, and the back jets get the Blender-made
+    // nozzle (seated below). Joints, sockets and exhaust stay.
     const keep = new Set();
     for (const t of this.allThrusters()) { keep.add(t.plume); keep.add(t.shell); keep.add(t.glow); t.rams = []; }
-    // ...and the back jets keep their heat-tinted bells, collars and glowing throats: the models' own cones are too
-    // small to read from the chase camera, so a real nozzle is seated over each (see the seating below)
     const belled = [...this.thrusters.main, ...this.thrusters.vern];
-    for (const t of belled) { keep.add(t.group.children[0]); t.gimbal.traverse((o) => { if (o.isMesh) keep.add(o); }); }   // the collar and what swings in it; not the rams
     const old = [];
     this.root.traverse((o) => { if ((o.isMesh || o.isSprite) && !keep.has(o)) old.push(o); });
     for (const o of old) o.removeFromParent();
@@ -172,7 +244,8 @@ export class TripoMech extends Mech {
       const calf = mark('thr_calf_' + k), sole = mark('thr_sole_' + k);
       for (const j of [0, 1]) seat(this.thrusters.calf[2 * i + j], rk, calf.p.clone().add(new V3((j ? 1 : -1) * 0.012 * K, 0, 0)), calf.dir);
       seat(this.thrusters.sole[i], ra, sole.p, sole.dir);
-      const main = mark('thr_main_' + k), vern = mark('thr_vern_' + k);
+      const main = mark('thr_main_' + k), vern = mark('thr_vern_' + k), shift = JET_SHIFT[def.id];
+      if (shift) main.p.add(new V3(L.s * shift[0], shift[1], shift[2]).multiplyScalar(K));
       seat(this.thrusters.main[i], ref.chest, main.p, main.dir);
       seat(this.thrusters.vern[i], ref.chest, vern.p, vern.dir);
       const back = this.mounts[L.s > 0 ? 'shoulderL' : 'shoulderR'];
@@ -185,44 +258,65 @@ export class TripoMech extends Mech {
     const jet = (K / 8.3) * (1 + 0.35 * def.weight);
     for (const t of this.allThrusters()) t.size *= jet;
     for (const t of this.thrusters.sole) t.size *= 1.5;
-    // Seat the bells: scaled with the jet, and sunk back along the exhaust so the throat is buried in the pack
-    // and the lip stands proud of the model's own cone. The plume leaves from the lip.
-    for (const t of belled) {
-      const main = this.thrusters.main.includes(t), up = main ? 0.92 + 0.2 * def.weight + (def.id === 'eclipse' ? 0.3 : 0) : 1.2, k = jet * up;   // (the Eclipse's pods are the frame: they burn hardest)
-      t.size *= up;
-      t.group.traverse((o) => { if (o.isMesh && !o.material.isShaderMaterial) { o.scale.multiplyScalar(k); o.position.multiplyScalar(k); } });
-      t.group.position.addScaledVector(_axis.set(0, 1, 0).applyQuaternion(t.group.quaternion), t.size * (main ? 0.88 : 0.75));
-      for (const m of [t.plume, t.shell]) m.position.y = -1.2 * t.size;
-      t.glow.position.y = -1.22 * t.size;
+    // The back pylons, for the frames whose models came without any: hung where the model's verniers sit, and each
+    // vernier moved into its pylon's root socket, so it swings with it
+    const parts = C.parts, Y = PYLONS[def.id];
+    this.pylons = [];
+    if (parts && Y) {
+      const mats = pylonMaterials(Y, def.id, parts), ink = outlineMaterial(0.0028), k = K * Y.size;
+      this.thrusters.vern.forEach((t, i) => {
+        const s = i ? 1 : -1, g = new THREE.Group();
+        g.position.copy(J('thr_vern_' + (s > 0 ? 'L' : 'R'))).sub(J('chest')).add(new V3(s * Y.out * K, Y.up * K, 0));
+        g.rotation.set(-Y.rake, s * Y.twist, -s * Y.splay, 'ZXY');
+        for (const p of parts.pylon) {
+          const me = new THREE.Mesh(p.geo, mats[p.role]);
+          me.scale.set(s * k, k, k);
+          me.castShadow = me.receiveShadow = true;
+          g.add(me);
+        }
+        const line = new THREE.Mesh(parts.ink, ink);
+        line.scale.set(s * k, k, k);
+        line.userData.isOutline = true; line.raycast = () => {};
+        g.add(line);
+        this.chest.add(g);
+        g.add(t.group);
+        t.group.position.copy(SOCKET).multiplyScalar(k).setX(s * SOCKET.x * k);
+        t.group.quaternion.setFromUnitVectors(DOWN, _axis.copy(SOCKET_DIR).setX(s * SOCKET_DIR.x));
+        t.socket = SOCKET_R * k / COLLAR_R * NOZZLE_R;   // the nozzle's mouth radius that fills the socket
+        this.pylons.push({ g, s, rake: Y.rake, splay: Y.splay, twist: Y.twist, v: 0, a: 0 });
+      });
+    }
+    // Seat the nozzles: compact, sized to the frame (a heavy's a little broader), the throat at the armor and the
+    // petals standing out of it. The plume leaves the petals' tips.
+    if (parts) {
+      const collar = collarMaterial(def.id);
+      for (const t of belled) {
+        const main = this.thrusters.main.includes(t);
+        const R = t.socket || (main ? 0.0283 : 0.0123) * K * (1 + 0.25 * def.weight);
+        seatNozzle(t, R, parts, collar);
+        t.reach = main ? 1.5 : 1.2;   // the plume runs longer than the nozzle is wide
+      }
     }
     // The shock ring a dash throws off the back as the jets light
-    this.burstSize = 0.9 * jet;
+    this.burstSize = 0.75 * jet;
     this.burst = new THREE.Mesh(RING, new THREE.MeshBasicMaterial({ color: 0xbfe0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
     this.burst.position.copy(this.thrustLight.position).add(new V3(0, 0, -0.5 * jet));
     this.burst.visible = false;
     this.burst.renderOrder = 6;
     this.chest.add(this.burst);
-    // Borrowed pylons, hung where the model's own verniers sit (the donor's pylons carry its verniers too)
-    this.pylons = [];
-    if (C.pylons) {
-      const Y = C.pylons.def, ink = outlineMaterial(0.0035);
-      C.pylons.geos.forEach((geo, i) => {
-        const s = i ? 1 : -1, g = new THREE.Group();
-        g.position.copy(J('thr_vern_' + (s > 0 ? 'L' : 'R'))).sub(J('chest')).add(new V3(0, 0, Y.sink * K));
-        g.rotation.set(-Y.rake, 0, -s * Y.splay, 'ZXY');
-        for (const mat of [C.pylons.material, ink]) {
-          const me = new THREE.Mesh(geo, mat);
-          me.scale.set(Y.size[0] * K, Y.size[1] * K, Y.size[2] * K);
-          if (mat === ink) { me.userData.isOutline = true; me.raycast = () => {}; } else me.castShadow = me.receiveShadow = true;
-          g.add(me);
-        }
-        this.chest.add(g);
-        this.pylons.push({ g, s, rake: Y.rake, splay: Y.splay, v: 0, a: 0 });
-      });
-    }
     const { mesh, line } = skinToRig(model, this.root, K, bind, { outline: 0.0035 });
     this.skin = mesh;
     this.outlines = [line];
+  }
+
+  /** The shoulder boxes ride the chest and follow their arms part of the way; again once the aim is solved */
+  afterArms() {
+    if (!this.pauldrons) return;
+    for (const P of this.pauldrons) {
+      const r = P.A.sh.rotation;
+      // (less when the arm lifts to aim, or the boxes shrug up round the head)
+      P.g.rotation.set(r.x * (r.x < 0 ? 0.1 : 0.3), 0, r.z * 0.18);
+    }
   }
 
   /** One skinned mesh already: nothing to merge but the weapons, which batch themselves */
@@ -241,7 +335,8 @@ export class TripoMech extends Mech {
     _axis.set(0, -(0.2 * w.dash + (1 - w.dash)), -(w.dash + 0.25 * (1 - w.dash))).normalize();
     _axis.applyQuaternion(this.root.getWorldQuaternion(_q)).applyQuaternion(x.group.getWorldQuaternion(_q).invert());
     const rx = Math.atan2(-_axis.z, -_axis.y);
-    return Math.max(-1.05, Math.min(1.05, rx)) * k;
+    // (past about 45 degrees the bell's petals would swing into the armor round its collar)
+    return Math.max(-0.8, Math.min(0.8, rx)) * k;
   }
 
   animate(dt, st) {
@@ -255,8 +350,8 @@ export class TripoMech extends Mech {
     if (!this.skin) return res;
     const w = this.w;
     // Dash posture: the whole frame pitches into the way it is flying and banks into a strafe, chest low,
-    // head up on the target, the off arm swept back like a sprinter's, one knee driven forward and the other
-    // leg trailing. A heavy frame leans less and takes longer over it.
+    // head up on the target, one knee driven forward and the other leg trailing, the guns held level at the ready.
+    // A heavy frame leans less and takes longer over it.
     this.body.rotation.x = 0;
     if (w.dash > 0.002) {
       const d = w.dash, v = st.vel, sp = Math.hypot(v.x, v.z);
@@ -277,22 +372,27 @@ export class TripoMech extends Mech {
         L.knee.rotation.x += fwd * (i === 1 ? 0.5 : -0.42 * trail);
         L.ankle.rotateX(fwd * 0.5);
       });
-      // Arms: an idle hand sweeps back and out; an aiming one stays on target (the aim solve already allowed for the waist)
+      // Arms: held at the ready, raised against the lean so the guns stay level and on the target (Mech.aimArms
+      // finishes the aim); an empty hand balls into a fist
       this.arms.forEach((A, i) => {
-        const free = fwd * (1 - w.aim[i]) * (1 - w.shield * (i === 1 ? 1 : 0));
-        A.sh.rotation.x += (i === 1 ? 0.8 : 0.42) * free;      // the off hand trails further: no mirrored A-pose from behind
-        A.sh.rotation.z += A.s * (i === 1 ? 0.3 : 0.16) * free;
-        A.elbow.rotation.x += (i === 1 ? 0.5 : 0.2) * free;
-        A.curl = Math.max(A.curl, 1.1 * free);                   // fists
-        A.sh.rotation.x -= pitch * w.aim[i];
+        A.sh.rotation.x -= pitch * w.hold[i];
+        if (!A.mount.children.length) A.curl = Math.max(A.curl, 1.1 * fwd);
       });
     }
-    // Pylons: sprung on their mounts. They sweep back in a dash, flare apart in the air and nod on a footfall.
-    for (const Y of this.pylons) {
-      const want = 0.32 * w.dash + 0.12 * w.air + 0.5 * this.dashKick;
-      if (dt > 0) { Y.v += ((want - Y.a) * 90 - Y.v * 11) * dt; Y.a += Y.v * dt; } else Y.a = want;
-      Y.g.rotation.set(-(Y.rake + Y.a), 0, -Y.s * (Y.splay + 0.22 * w.air * (1 - w.dash)), 'ZXY');
+    // Pylons: sprung on their hinges. In a dash they sweep back and flare further out, they spread flat in the air,
+    // and nod on a footfall. They are also raked back by however far the chest leans past standing, so a dash's
+    // forward pitch can't stand them up into a V over the head.
+    if (this.pylons.length) {
+      _up.set(0, 1, 0).applyQuaternion(this.chest.getWorldQuaternion(_q).premultiply(this.root.getWorldQuaternion(_q2).invert()));
+      const over = Math.max(0, Math.atan2(_up.z, _up.y) - REST_LEAN);
+      for (const Y of this.pylons) {
+        const want = 0.24 * w.dash + 0.1 * w.air + 0.32 * this.dashKick;
+        if (dt > 0) { Y.v += ((want - Y.a) * 90 - Y.v * 11) * dt; Y.a += Y.v * dt; } else Y.a = want;
+        Y.g.rotation.set(-(Y.rake + Y.a), Y.s * Y.twist, -Y.s * (Y.splay + 0.6 * Y.a + 0.14 * w.air * (1 - w.dash)), 'ZXY');
+        if (over > 0) Y.g.quaternion.premultiply(_q.setFromAxisAngle(_X, -over));   // about the chest's own axis
+      }
     }
+    for (const t of this.allThrusters()) if (t.coreMat) t.coreMat.emissiveIntensity = 2.2 * Math.max(0, t.innerMat.opacity - 0.05);
     this.burst.visible = this.dashKick > 0.02;
     if (this.burst.visible) {
       const k = 1 - this.dashKick;
@@ -304,13 +404,8 @@ export class TripoMech extends Mech {
     const lift = 0.22 * (1 - w.crouch) * (1 - 0.6 * w.dash) * (1 - (0.55 + 0.4 * this.constructor.def.weight) * (w.walk || 0));
     this.waist.rotation.x -= lift;
     this.head.rotation.x += lift * 0.7;
-    this.arms.forEach((A, i) => { A.sh.rotation.x += lift * w.aim[i]; });
-    // The shoulder boxes ride the chest and follow their arms part of the way
-    for (const P of this.pauldrons) {
-      const r = P.A.sh.rotation;
-      // (less when the arm lifts to aim, or the boxes shrug up round the head)
-      P.g.rotation.set(r.x * (r.x < 0 ? 0.1 : 0.3), 0, r.z * 0.18);
-    }
+    this.arms.forEach((A, i) => { A.sh.rotation.x += lift * w.hold[i]; });
+    this.afterArms();
     // Fingers close round a held weapon and hang loose otherwise
     for (const A of this.arms) {
       const holding = A.mount.children.length > 0;
@@ -322,7 +417,9 @@ export class TripoMech extends Mech {
   }
 }
 
-const _q = new Q(), _axis = new V3();
+const _q = new Q(), _q2 = new Q(), _axis = new V3(), _up = new V3(), _X = new V3(1, 0, 0);
+// How far forward the chest leans standing (measured in the preview): the pylons are tuned to it
+const REST_LEAN = 0.17;
 const RING = new THREE.RingGeometry(0.82, 1, 40);
 
 const classes = {};
@@ -355,11 +452,8 @@ export async function loadTripoFrame(id) {
       if (L.color) m.color.setRGB(...L.color);
       for (const k of ['roughness', 'metalness', 'envMapIntensity']) if (L[k] != null) m[k] = L[k];
     }
-    const Y = PYLONS[id];
-    if (Y) {
-      const donor = await loadTripoModel(TRIPO_FRAMES[Y.from].key);
-      C.pylons = { def: Y, geos: cutPylons(donor, Y.cut), material: repaint(donor.material, Y, id) };
-    }
+    // The nozzles and pylons from backparts.glb; without them the frame keeps the bare plumes
+    C.parts = await loadBackparts().catch((e) => { console.warn('backparts.glb could not load', e); return null; });
     C.model = model;
     return true;
   } catch (e) {

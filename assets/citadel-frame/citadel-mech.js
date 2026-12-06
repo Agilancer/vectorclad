@@ -18,7 +18,7 @@ export class CitadelMech extends Mech {
   const lift=.17*(1-this.w.crouch)*(1-.7*this.w.dash);
   this.waist.rotation.x-=lift;
   this.head.rotation.x+=lift*.7;
-  this.arms.forEach((arm,i)=>arm.sh.rotation.x+=lift*this.w.aim[i]);
+  this.arms.forEach((arm,i)=>arm.sh.rotation.x+=lift*this.w.hold[i]);
   this.root.updateMatrixWorld(true);
   for(const piston of this.pistons)piston.update();
   for(const thruster of this.thrusters.main)thruster.updateRams();
