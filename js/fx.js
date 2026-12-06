@@ -156,6 +156,7 @@ export class Particles {
 const rand = (a, b) => a + Math.random() * (b - a);
 const _v = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
+const ZERO = new THREE.Vector3();
 
 export class FX {
   constructor(scene, { onShake, sound } = {}) {
@@ -228,7 +229,8 @@ export class FX {
     l.intensity = intensity;
   }
 
-  flash(pos, size, color = 0xffe0b0, life = 0.12) {
+  // vel: what the flash rides with (a gun on a moving frame), or none to stay where it went off
+  flash(pos, size, color = 0xffe0b0, life = 0.12, vel = null) {
     let f = this.flashes.find((s) => !s.visible);
     if (!f) {
       f = new THREE.Sprite(this.flashMat.clone());
@@ -239,7 +241,7 @@ export class FX {
     f.visible = true;
     f.position.copy(pos);
     f.material.color.set(color);
-    f.userData = { life, max: life, size };
+    f.userData = { life, max: life, size, vel: vel ? vel.clone() : null, fresh: true };   // (drawn where it went off first)
     f.scale.setScalar(size);
   }
 
@@ -280,13 +282,14 @@ export class FX {
 
   // ---- composite effects --------------------------------------------------
 
-  muzzle(pos, dir, color, scale = 1) {
+  // vel: the shooter's, so the flash and its sparks stay on a muzzle that's moving (a gun fired in a dash)
+  muzzle(pos, dir, color, scale = 1, vel = ZERO) {
     const c = new THREE.Color(color);
-    this.flash(pos, 2.4 * scale, color, 0.07);
+    this.flash(pos, 2.4 * scale, color, 0.07, vel);
     for (let i = 0; i < 6; i++) {
       const s = rand(4, 14) * scale;
       this.fire.emit(pos.x, pos.y, pos.z,
-        dir.x * s + rand(-2, 2), dir.y * s + rand(-2, 2), dir.z * s + rand(-2, 2),
+        vel.x + dir.x * s + rand(-2, 2), vel.y + dir.y * s + rand(-2, 2), vel.z + dir.z * s + rand(-2, 2),
         rand(0.06, 0.14), 0.9 * scale, 0.2 * scale, c.r * 2, c.g * 2, c.b * 2, 1, c.r, c.g, c.b, 0, 4);
     }
     this.light(pos, color, 25 * scale, 0.08, 25);
@@ -403,6 +406,8 @@ export class FX {
       if (!f.visible) continue;
       f.userData.life -= dt;
       if (f.userData.life <= 0) { f.visible = false; continue; }
+      if (f.userData.vel && !f.userData.fresh) f.position.addScaledVector(f.userData.vel, dt);
+      f.userData.fresh = false;
       const k = f.userData.life / f.userData.max;
       f.material.opacity = k;
       f.scale.setScalar(f.userData.size * (1.3 - 0.3 * k));

@@ -343,6 +343,9 @@ export class WeaponSystem {
     this.pool = { bolt: [], tracer: [], missile: [] };
     this.hand = [{ aim: 0, recoil: 0, reload: false, lastUse: -9 }, { aim: 0, recoil: 0, reload: false, lastUse: -9 }];
     this.shieldUp = false;
+    // The velocity of the frame carrying the guns (set by its owner): muzzle flashes ride it, so in a dash they stay
+    // on the muzzle instead of being left behind
+    this.carrier = null;
     this.lock = new LockOn(sound);
     this.hardTarget = null; // target held by the lock-on button
     this.missileCycle = 0;
@@ -371,6 +374,8 @@ export class WeaponSystem {
       if (slot.type === 'shoulder' && def.kind === 'missile') model.group.scale.setScalar(0.76);
       for (const o of addOutline(model.group, 0.022)) o.visible = this.outlines !== false;
       batchRigid(model.group, model);
+      // The muzzle the mech lines up on the aim point (Mech.aimArms)
+      model.group.userData.muzzle = model.muzzles[0] || null;
       this.mech.attach(mount, model.group);
       this.slots[slot.id] = {
         slot, def, id: wid, model, mount,
@@ -463,7 +468,7 @@ export class WeaponSystem {
   tickWeapon(dt, s, trigger, aim) {
     const def = s.def;
     s.cool -= dt;
-    s.recoil *= Math.exp(-dt * 9);
+    s.recoil *= Math.exp(-dt * 13);
     if (s.model.spin) {
       if (s.model.spinStep) {
         s.spinAngle += (s.spinTarget - s.spinAngle) * (1 - Math.exp(-dt * 18));
@@ -503,7 +508,7 @@ export class WeaponSystem {
       case 'beam': {
         const { pos, dir } = this.muzzleRay(s, aim);
         this.spawnBolt(pos, dir, def);
-        this.fx.muzzle(pos, dir, def.color, 1.1);
+        this.fx.muzzle(pos, dir, def.color, 1.1, this.carrier || undefined);
         this.sound.beam(pos);
         s.recoil = 1;
         break;
@@ -511,7 +516,7 @@ export class WeaponSystem {
       case 'bullet': {
         const { pos, dir } = this.muzzleRay(s, aim, def.spread);
         this.spawnTracer(pos, dir, def, 0xffc46a, 3.5, 2.5);
-        this.fx.muzzle(pos, dir, 0xffa040, 0.55);
+        this.fx.muzzle(pos, dir, 0xffa040, 0.55, this.carrier || undefined);
         this.sound.gun(pos);
         // brass
         this.fx.sparks.emit(pos.x, pos.y - 0.3, pos.z, rand(-3, 3), rand(3, 6), rand(-3, 3), 0.7, 0.12, 0.1, 1, 0.75, 0.3, 1, 0.6, 0.4, 0.2, 1, 0.5, -30);
@@ -526,7 +531,7 @@ export class WeaponSystem {
           this.spawnTracer(r.pos, r.dir, def, 0xffd890, 2.5, 0.55 + Math.random() * 0.2);
         }
         _d.subVectors(aim.point, pos).normalize();
-        this.fx.muzzle(pos, _d, 0xffa040, 1.6);
+        this.fx.muzzle(pos, _d, 0xffa040, 1.6, this.carrier || undefined);
         for (let i = 0; i < 6; i++) this.fx.smoke.emit(pos.x, pos.y, pos.z, _d.x * rand(4, 10), _d.y * rand(4, 10) + 1, _d.z * rand(4, 10), 1.2, 0.8, 3, 0.7, 0.7, 0.7, 0.4, 0.75, 0.75, 0.75, 0, 2.5, 0.5);
         this.sound.shotgun(pos);
         this.onShake(pos, 0.25);
@@ -536,7 +541,7 @@ export class WeaponSystem {
       case 'rocket': {
         const { pos, dir } = this.muzzleRay(s, aim);
         this.spawnRocket(pos, dir, def, 'rocket');
-        this.fx.muzzle(pos, dir, 0xffa040, 1.5);
+        this.fx.muzzle(pos, dir, 0xffa040, 1.5, this.carrier || undefined);
         if (s.model.rear) {
           s.model.rear.getWorldPosition(_t);
           for (let i = 0; i < 10; i++) this.fx.smoke.emit(_t.x, _t.y, _t.z, -dir.x * rand(6, 16) + rand(-2, 2), -dir.y * rand(6, 16) + rand(0, 2), -dir.z * rand(6, 16) + rand(-2, 2), rand(1.2, 2), 1, 4, 0.75, 0.72, 0.68, 0.55, 0.8, 0.78, 0.75, 0, 2, 0.5);
@@ -551,7 +556,7 @@ export class WeaponSystem {
         dir.y += 0.12;
         dir.normalize();
         this.spawnRocket(pos, dir, def, 'grenade');
-        this.fx.muzzle(pos, dir, 0xffa040, 0.9);
+        this.fx.muzzle(pos, dir, 0xffa040, 0.9, this.carrier || undefined);
         this.sound.thump(pos);
         s.spinTarget += s.model.spinStep;
         s.recoil = 0.8;
@@ -604,7 +609,7 @@ export class WeaponSystem {
     this.scene.add(core, outer);
     s.beam = { core, outer, age: 0 };
     s.model.muzzles[0].getWorldPosition(_p);
-    this.fx.flash(_p, 9, s.def.color, 0.25);
+    this.fx.flash(_p, 9, s.def.color, 0.25, this.carrier);
     this.fx.light(_p, s.def.color, 80, 0.3, 50);
     this.onShake(_p, 0.6);
     this.megas.push(s);
@@ -748,7 +753,7 @@ export class WeaponSystem {
       target, point: point.clone(), age: 0, def: s.def, scale: sc, seed: Math.random() * 100,
       f1: rand(2.5, 5), f2: rand(2.5, 5), ignited: false,
     });
-    this.fx.flash(_p, 1.6 * sc, 0xffd8a0, 0.06);
+    this.fx.flash(_p, 1.6 * sc, 0xffd8a0, 0.06, this.carrier);
     for (let i = 0; i < 3; i++) this.fx.smoke.emit(_p.x, _p.y, _p.z, dir.x * 3 + rand(-1, 1), dir.y * 3 + rand(0, 2), dir.z * 3 + rand(-1, 1), 1.4, 0.6 * sc, 2.8 * sc, 0.85, 0.85, 0.85, 0.6, 0.85, 0.85, 0.85, 0, 2, 0.4);
     this.sound.missile(_p);
   }

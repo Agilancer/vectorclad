@@ -367,6 +367,7 @@ async function init() {
   scene.add(mech.root);
   weapons = new WeaponSystem({ scene, fx, sound, world, mech, mats });
   weapons.onShake = shake;
+  weapons.carrier = P.vel;   // the frame's velocity, which its muzzle flashes ride
   weapons.equip(loadout);
   // The pilot on foot (hold G beside a standing frame); the first person arm rides on the camera
   pilot = new Pilot({ scene, camera, world, fx, sound, weapons, mats, M: 1 / METERS });
@@ -712,7 +713,7 @@ function startDrop() {
   P.grounded = false;
   mech.root.position.copy(P.pos);
   mech.resetFeet();
-  cam.pivotY = P.pos.y + 7.4;
+  cam.pivotY = P.pos.y + 7.4 + (spec.rise || 0);
   // Inside the click: the only time the pointer can be locked without another one
   input.requestLock();
 }
@@ -1166,7 +1167,9 @@ const camDir = new V3(), camRight = new V3(), camFwd = new V3(), pivot = new V3(
 
 function updateCamera(dt, speed) {
   const dropping = (mode === 'drop' || mode === 'brief') && allies.drop;
-  cam.pivotY = dropping ? P.pos.y + 7.4 : damp(cam.pivotY, P.pos.y + 7.4, 10, dt);
+  // Over a bigger frame's shoulder, so its backpack doesn't sit on the crosshair: higher and further out by its rise
+  const rise = spec.rise || 0, ph = 7.4 + rise;
+  cam.pivotY = dropping ? P.pos.y + ph : damp(cam.pivotY, P.pos.y + ph, 10, dt);
   pivot.set(P.pos.x, cam.pivotY, P.pos.z);
   camera.near = 0.6;
   if (pilot.active && mode === 'play' && !cam.debugOrbit) {
@@ -1178,13 +1181,13 @@ function updateCamera(dt, speed) {
     camDir.set(Math.sin(P.yaw) * Math.cos(P.pitch), Math.sin(P.pitch), Math.cos(P.yaw) * Math.cos(P.pitch));
     camRight.set(-Math.cos(P.yaw), 0, Math.sin(P.yaw));
     // Shoulder offset, pulled in when a wall is close on that side
-    let side = 4.4;
+    let side = 4.4 + 0.8 * rise;
     const sideHit = world.raycast(pivot, camRight, side + 1.2, { targets: false });
     if (sideHit) side = Math.max(0, sideHit.dist - 1.2);
     const origin = _t.copy(pivot).addScaledVector(camRight, side);
     // Looking steeply down, slide forward so the crosshair comes to rest on the ground just
     // ahead of the feet, where the arms can reach, instead of passing beside the mech
-    let ahead = 4.5 - 7.4 / Math.tan(Math.max(0.01, -P.pitch));
+    let ahead = 4.5 - ph / Math.tan(Math.max(0.01, -P.pitch));
     if (ahead > 0) {
       camFwd.set(Math.sin(P.yaw), 0, Math.cos(P.yaw));
       const aheadHit = world.raycast(origin, camFwd, ahead + 1.2, { targets: false });
@@ -1276,7 +1279,7 @@ let last = performance.now();
 const feetA = new V3(), feetB = new V3();
 const UPV = new V3(0, 1, 0);
 const spiderCtx = { player: P, camera };
-const shoulder = new V3();
+const shoulder = new V3(), armAim = new V3(), ARM_NEAR = 8;
 const HELD = { speed: 0, gait: 0, ground: 0 };
 const ZERO = new V3(), NO_THRUST = { main: 0, vern: 0, calf: 0, sole: 0 };
 
@@ -1347,17 +1350,18 @@ function frame(now) {
     if (Math.random() < dt * 1.5 * k) fx.sparksBurst(_t.copy(P.chest).add(_t2.set(Math.random() - 0.5, Math.random() * 2 - 1, Math.random() - 0.5)), UPV, 12, 0xffc070, 18);
   }
 
-  // Aim angles from the shoulders toward the aim point
-  shoulder.set(P.pos.x, P.pos.y + 6.2, P.pos.z);
-  _t.subVectors(aim.point, shoulder);
+  // Aim angles from the shoulders toward the aim point. The arms take a point no nearer than ARM_NEAR: a wall in the
+  // mech's face is closer than its gun is long, and aimed at straight the arm would fold up over the shoulder. Aimed
+  // ARM_NEAR down the crosshair's direction instead, the guns stay level and forward, a little to the side of the
+  // crosshair (10 to 15 degrees off its line: the wall case in tools/tests/aim.js), and the rounds still go to it.
+  shoulder.set(P.pos.x, P.pos.y + 6.2 + (spec.rise || 0), P.pos.z);
+  armAim.copy(aim.point);
+  if (armAim.distanceToSquared(shoulder) < ARM_NEAR * ARM_NEAR) armAim.copy(shoulder).addScaledVector(aim.dir, ARM_NEAR);
+  _t.subVectors(armAim, shoulder);
   const aimYawWorld = Math.atan2(_t.x, _t.z);
   const aiming = mode === 'play' && !cam.debugOrbit && !pilot.active;
   const aimPitch = aiming ? Math.atan2(_t.y, Math.hypot(_t.x, _t.z)) : 0;
   const aimYaw = aiming ? clamp(wrap(aimYawWorld - P.bodyYaw), -1.2, 1.2) : 0;
-
-  // Weapons (input only while playing)
-  const wc = mode === 'play' && !pilot.active ? c : { fireR: false, fireL: false, fireS: false, missile: false, salvo: false };
-  weapons.update(dt, wc, aim, camera);
 
   // Animate mech: standing where the pilot left it while on foot
   const parked = pilot.active;
@@ -1370,11 +1374,15 @@ function frame(now) {
     gait: parked ? 0 : gait, air: parked || P.grounded ? 0 : 1, dash: !parked && P.dashing ? 1 : 0,
     vel: parked ? ZERO : P.vel, bodyYaw: parked ? pilot.parked.yaw : P.bodyYaw, ground: parked ? pilot.parked.pos.y : P.pos.y,
     crouch: parked ? 0.5 : !P.alive ? 1 : P.jumpT > 0 ? 1 : P.landT > 0 ? Math.min(1, P.landT * 3) : 0,
-    legYaw: parked ? 0 : P.legYaw, aimYaw, aimPitch,
+    legYaw: parked ? 0 : P.legYaw, aimYaw, aimPitch, aimPoint: aiming ? armAim : null,
     aim: [H[0].aim, H[1].aim], recoil: [H[0].recoil, H[1].recoil], reload: [H[0].reload, H[1].reload],
     shield: weapons.shieldUp, hasShield: !!(weapons.slots.leftHand && weapons.slots.leftHand.def.kind === 'shield'),
     thrust: parked ? NO_THRUST : (window.__mech && window.__mech.forceThrust) || P.thrust, time,
   });
+  // Weapons (input only while playing), after the pose: rounds, beams and flashes leave the muzzle where it is drawn
+  // this frame. A shot's kick shows from the next.
+  const wc = mode === 'play' && !pilot.active ? c : { fireR: false, fireL: false, fireS: false, missile: false, salvo: false };
+  weapons.update(dt, wc, aim, camera);
   if (parked) pilot.animate(dt, P, P.pitch, time, mode === 'play' && !rides.current);
   if (parked && rides.current) pilot.body.root.visible = pilot.view.group.visible = false;
   rides.animate(dt, P);

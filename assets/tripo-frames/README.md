@@ -33,8 +33,9 @@ textures. The game has its own rig, so the model's bones are never animated. Ins
    through the mesh and bound whole, or their lower halves would swing with the hips.
 4. Marker bones are added for the thrusters, the back weapon mounts and the leg mounts. They are found
    on the mesh, except the Eclipse's main thrusters, which sit on its pods. A small rocket cone is
-   modeled at every main, vernier and calf thruster, in the model's own dark metal, sized so the
-   game's plume starts at its mouth. The sole jets stay flush under the heels.
+   modeled at each calf thruster, in the model's own dark metal, sized so the game's plume starts at
+   its mouth. The back thrusters get the game's own nozzle (below), and the sole jets stay flush under
+   the heels.
 5. The Viridian gets fin flares (`FINS` in the script): a blade on the back of each calf, one along
    each forearm and a stabilizer either side of the main jets. They are painted from a patch of the
    wings' own texture, with the wings' pale trim round the free edge.
@@ -44,8 +45,8 @@ textures. The game has its own rig, so the model's bones are never animated. Ins
 **In the game**, `tripo-rig.js` loads the GLB and skins it straight to the rig's own groups: each rig
 joint is given a reference frame in the model's T-pose, and the skin follows the joint from there. A
 T-pose arm maps to the rig's hanging arm. `tripo-mech.js` reads the rig's proportions (leg lengths,
-stance width, standing height) off the model's joints, seats the stock thruster plumes and weapon
-mounts at the markers, and on top of the stock motion:
+stance width, standing height) off the model's joints, seats the nozzles, plumes and weapon mounts at
+the markers, and on top of the stock motion:
 
 - stands the frame upright, taking most of the stock hunch out of the spine;
 - turns the shoulder boxes part of the way with the arms;
@@ -68,6 +69,10 @@ The Tripo source GLBs are kept outside the repo. In Blender (the MCP, or `blende
 TRIPO_SRC="<folder with the Tripo GLBs>" TRIPO_EXPORT=1 blender -b -P tools/tripo/build_tripo.py
 ```
 
+The back nozzle and the back pylon are one small file, `backparts.glb`, modeled by
+`tools/tripo/build_backparts.py` (run it in Blender to see the parts; `BACKPARTS_EXPORT=1` writes the GLB).
+It needs no source files.
+
 `TRIPO_ONLY=gold,pilot` limits the run. `PARAMS` in the script holds what was measured per model:
 where the shoulder box ends (`xp`), the arm's pivot (`xc`), where the backpack starts (`back`) and
 how far below the waist it hangs (`drop`).
@@ -76,6 +81,10 @@ how far below the waist it hangs (`drop`).
 
 - `tripo-rig.js`: the GLB loader and the skin-to-rig binding, shared with `js/pilot.js`.
 - `tripo-mech.js`: `TripoMech`, the seven frame definitions and `loadTripoFrame()`.
+- `backparts.glb`: the back nozzle (mount, petal bell, flame holder and inner heat glow) and the back
+  pylon, shared by every frame and painted in JS. Colors are vertex colors; the GLB carries no images.
+- `pylon_wear.png`, `pylon_orm.png`: the pylon's wear, baked in Blender off its own shape (crevice grime,
+  chipped edges, grunge, panel seams) and its roughness (green) and metalness (blue).
 - `preview.html`: open it from the server (`/assets/tripo-frames/preview.html`) to see any frame in
   every stock motion, alone or next to the Vanguard.
 - `tools/tests/tripo_preview.js`: contact sheets from the preview page.
@@ -85,10 +94,45 @@ how far below the waist it hangs (`drop`).
 
 ## Thrusters, dash and pylons
 
-- Each frame keeps the stock thruster bells at its `thr_main_*` and `thr_vern_*` markers, sized to
-  the frame and sunk into the back, and `aimNozzle()` swings them against the direction of flight.
+- The main and vernier thrusters are the nozzle from `backparts.glb`: a collar and hinge ring on the
+  armor, a bell of twelve overlapping petals that turn back in a little at the mouth, heat-tinted to a
+  blued lip, and a flame holder closing the throat. They are sized to the frame (`seatNozzle`; a
+  heavy's are a little broader), far smaller than the stock lathe bells they replace, and
+  `aimNozzle()` swings the bell against the direction of flight. Each plume starts at the petals' tips,
+  and the flame holder burns with the thrust.
+- The collar is painted in the frame's own armor (`COLLARS`, measured off each texture), so it reads as
+  a housing of the frame's rather than a grey part bolted on; the bell is satin metal, not chrome.
+  `JET_SHIFT` moves a frame's main jets off the model's marker where the collar would run into its own
+  armor (Viridian's brackets).
 - A dash opens with a kick (a shock ring off the back and a surge in the plumes), then the frame
-  leans into it by its weight class, one leg trailing and the off hand thrown back.
-- `PYLONS` gives the frames that have no back pylons a pair cut from another frame (`cutPylons`),
-  repainted in the frame's own colors (`repaint`) and sprung so they sway with the dash.
+  leans into it by its weight class, one leg trailing. The arms stay at the ready (below).
+- `PYLONS` gives the frames that have no back pylons (Auric, Alabaster) a pair of the Blender pylon,
+  with the vernier riding in its root socket. The plate's color, roughness and metalness are the body's
+  own armor as measured off its texture, worn by the baked maps. They spread out like wings rather
+  than up like ears, and are sprung so they sweep back and flare in a dash and flatten in the air;
+  they are counter-raked by the chest's dash lean, so it can't stand them up into a V.
 
+## Aiming
+
+`Mech.aimArms()` (in `js/mech.js`, for every frame) turns each shoulder after the frame's own posture
+so the gun's barrel line passes through the aim point: it solves for the barrel's offset from the
+shoulder, not just the direction to the target, so a near target is hit as squarely as a far one. In
+flight the arms hold a ready pose, guns forward under the lean, instead of trailing back. A target
+closer than the guns are long (a wall in the mech's face) is aimed at down the crosshair line instead
+(`ARM_NEAR` in `js/main.js`).
+
+A shot's recoil folds the elbow and breaks the wrist before the solve, so the solve slides the gun back
+along its own line; only a small lift is left on top (`RECOIL_LIFT`, about 2.3 degrees for a beam rifle
+shot, scaled down against a near target). Under sustained fire the lift rides on the kick's running
+level, so a machine gun or a held beam shakes about the line instead of sitting above it.
+
+The weapons update after the pose (`js/main.js`), so rounds, rockets and beams leave the muzzle where
+that frame draws it, even in a dash; a shot's kick shows from the next frame. Muzzle flashes ride the
+frame's velocity (`weapons.carrier`), so they stay on the muzzle instead of being left behind.
+
+`tools/tests/aim.js` measures each barrel against the aim point on every frame of a burst (the shot's own
+frame included) and after it, and fires Vanguard, Auric and Cobalt (`CHASE`) at the real crosshair
+standing, dashing forward and sideways, and in the air with the barrels drawn in the game view. As it
+goes it checks every round's spawn point against its muzzle as drawn (within 0.1) and records the
+pylon blades' angle off the vertical (at least 50 degrees in a dash). Auric, Viridian and Alabaster
+(`HEAVY`) also fire a bazooka and a hand-held mega beam at it.
