@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="0.35" cy="0.3" r="0.9">
+      <stop offset="0" stop-color="#2a1340"/>
+      <stop offset="0.55" stop-color="#0c0a14"/>
+      <stop offset="1" stop-color="#050507"/>
+    </radialGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f4f5fa"/>
+      <stop offset="0.5" stop-color="#c9ccd8"/>
+      <stop offset="1" stop-color="#7d8194"/>
+    </linearGradient>
+    <filter id="glowP" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <filter id="glowG" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/><g transform="translate(51.2 51.2) scale(0.8)">
+  <g transform="translate(256 262) skewX(-7) translate(-256 -262)">
+    <!-- purple halo -->
+    <path d="M96 130 H186 L256 318 L326 130 H416 L292 410 H220 Z" fill="#b44dff" opacity="0.55" filter="url(#glowP)"/>
+    <!-- armored V -->
+    <path d="M96 130 H186 L256 318 L326 130 H416 L292 410 H220 Z" fill="url(#steel)"/>
+    <!-- panel line -->
+    <path d="M136 150 H172 L256 372 L340 150 H376" fill="none" stroke="#3b3d4a" stroke-width="5" stroke-linejoin="miter"/>
+    <!-- green core -->
+    <path d="M232 352 L256 318 L280 352 L256 398 Z" fill="#3dff7a" filter="url(#glowG)" opacity="0.9"/>
+    <path d="M238 352 L256 326 L274 352 L256 388 Z" fill="#c6ffd8"/>
+    <!-- green visor slash -->
+    <rect x="150" y="96" width="212" height="14" fill="#3dff7a" filter="url(#glowG)"/>
+    <rect x="150" y="96" width="212" height="14" fill="#3dff7a"/>
+  </g>
+</g></svg>

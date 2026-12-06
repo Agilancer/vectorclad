@@ -37,6 +37,14 @@ from the [summon menu](#summoning).
 To turn it on, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
 The game is then served at `https://agilancer.github.io/vectorclad/`.
 
+## Icons
+
+`icons/icon.svg` is the source for the app icon. `icons/icon-maskable.svg` is the same art
+shrunk into the safe zone for Android's masked launcher icons. The PNGs in `icons/` (favicons,
+the 180px Apple touch icon, and 192/512 regular and maskable) and `favicon.ico` are rendered from
+those two files. `manifest.webmanifest` lets the game be installed to a home screen, where it opens
+fullscreen in landscape. If you change the SVGs, render the PNGs again at the same sizes.
+
 ## Title screen
 
 Before anything else loads, a boot screen downloads the title theme (see Music below).
