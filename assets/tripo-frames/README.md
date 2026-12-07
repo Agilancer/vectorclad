@@ -132,7 +132,10 @@ frame's velocity (`weapons.carrier`), so they stay on the muzzle instead of bein
 
 `tools/tests/aim.js` measures each barrel against the aim point on every frame of a burst (the shot's own
 frame included) and after it, and fires Vanguard, Auric and Cobalt (`CHASE`) at the real crosshair
-standing, dashing forward and sideways, and in the air with the barrels drawn in the game view. As it
-goes it checks every round's spawn point against its muzzle as drawn (within 0.1) and records the
-pylon blades' angle off the vertical (at least 50 degrees in a dash). Auric, Viridian and Alabaster
+standing, dashing forward and sideways, and in the air with the barrels drawn in the game view. Partway
+through each burst something crosses the crosshair 2 units in front of the frame for 0.1 s, so the arms
+fire through the `ARM_NEAR` stand-in too; the barrels are measured against the point the arms were given
+(the crosshair's hit, or that stand-in), not the raw hit. As it goes it checks every round's spawn
+point against its muzzle as drawn (within 0.1) and records the pylon blades' angle off the vertical (at
+least 50 degrees in a dash). Auric, Viridian and Alabaster
 (`HEAVY`) also fire a bazooka and a hand-held mega beam at it.
