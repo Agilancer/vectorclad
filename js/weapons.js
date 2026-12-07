@@ -14,8 +14,8 @@ const _q = new THREE.Quaternion();
 const _f = new V3();
 const _c = new V3();
 const _v = new V3();
-// Point-blank (muzzleRay): a round starts POINT_BLANK_GAP in front of the wall; a gun whose line to the aim point is
-// blocked within POINT_BLANK_NEAR goes point-blank, and so does a guarded arm's gun turned more than about 15 degrees
+// Point-blank (muzzleRay): a round starts POINT_BLANK_GAP in front of the wall. A guarded arm's gun goes point-blank
+// when its line to the aim point is blocked within POINT_BLANK_NEAR, or when it is turned more than about 15 degrees
 // off the crosshair line (cos: POINT_BLANK_OFF) with the aim point outside its cone. Walls only: no targets, no debris
 const POINT_BLANK_GAP = 0.4, POINT_BLANK_NEAR = 8, POINT_BLANK_OFF = 0.966;
 const WALLS = { targets: false, bodies: false };
@@ -503,10 +503,11 @@ export class WeaponSystem {
   /**
    * Where a round leaves and which way: from the muzzle as drawn, toward the aim point. A hand gun goes point-blank
    * (pointBlank) only where it can't fire from there: its muzzle is buried in a wall (a ray from the frame's centreline
-   * at shoulder height out to it meets one), its line to the aim point is blocked within POINT_BLANK_NEAR, or its arm is
-   * swung out of a wall (Mech.guardArms), its barrel turned off the crosshair line, with the aim point outside the
-   * barrel's cone. Otherwise a target outside the cone (closer than 2, or more than about 72 degrees off the barrel) is
-   * fired at straight down the barrel, as before (a gun the guard has barely moved still points down the line).
+   * at shoulder height out to it meets one), or its arm is held out of a wall (Mech.guardArms) and either its line to
+   * the aim point is blocked within POINT_BLANK_NEAR or, with the aim point outside the barrel's cone, its barrel is
+   * turned off the crosshair line. A free arm fires from its muzzle as before, whatever is in the way (the crosshair
+   * can see over a ledge that a gun lower down hits). A target outside the cone (closer than 2, or more than about 72
+   * degrees off the barrel) is fired at straight down the barrel, as before.
    * Returns { pos, dir, blank, muzzle, fwd }: muzzle and fwd are the muzzle as drawn and its barrel, for the flash.
    */
   muzzleRay(s, aim, spread = 0) {
@@ -519,8 +520,9 @@ export class WeaponSystem {
     const cone = far >= 2 && _d.dot(fwd) >= 0.3;
     let blank = false;
     if (arm >= 0 && this.mech.guarded) {
-      blank = this.buried(arm, muzzle) || (cone ? !!this.world.raycast(muzzle, _d, Math.min(far - 0.5, POINT_BLANK_NEAR), WALLS)
-        : this.mech.guarded(arm) && !(aim.dir && fwd.dot(aim.dir) >= POINT_BLANK_OFF));
+      blank = this.buried(arm, muzzle) || (this.mech.guarded(arm) && (cone
+        ? !!this.world.raycast(muzzle, _d, Math.min(far - 0.5, POINT_BLANK_NEAR), WALLS)
+        : !(aim.dir && fwd.dot(aim.dir) >= POINT_BLANK_OFF)));
     }
     if (blank) this.pointBlank(arm, muzzle, aim);
     else {
