@@ -6,6 +6,7 @@
 // muzzle marker; the glow colours belong to the beam cannon's charge lens.
 import * as THREE from './three.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { fitModelTextures } from './device.js';
 
 export const GUN_IDS = ['beamRifle', 'bazooka', 'machineGun', 'shotgun', 'grenade', 'beamCannon', 'vulcanPod'];
 const SHEETS = ['heavy', 'brown', 'white'];
@@ -16,6 +17,7 @@ export async function loadGuns(base = 'assets/guns/') {
   const loader = new GLTFLoader();
   await Promise.all(SHEETS.map((sheet) => loader.loadAsync(`${base}${sheet}.glb`)
     .then((g) => {
+      fitModelTextures(g.scene); // a sheet's 2K textures at 1K on a phone
       g.scene.traverse((o) => {
         if (!o.isMesh) return;
         const m = o.material;

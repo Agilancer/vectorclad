@@ -1,4 +1,5 @@
 import * as THREE from '../../js/three.js';
+import { fitModelTextures } from '../../js/device.js';
 
 // Shared by the Tripo frames (tripo-mech.js) and the pilot (js/pilot.js): load a GLB written by
 // tools/tripo/build_tripo.py and skin it to a rig that was built in code.
@@ -22,7 +23,8 @@ const cache = new Map();
 export function loadTripoModel(key, url = new URL(`./${key}.glb`, import.meta.url).href) {
   if (!cache.has(key)) cache.set(key, (async () => {
     const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-    const scene = (await new GLTFLoader().loadAsync(url)).scene;
+    // Its 2K paint at 1K on a phone (js/device.js)
+    const scene = fitModelTextures((await new GLTFLoader().loadAsync(url)).scene);
     scene.updateMatrixWorld(true);
     let skin = null;
     scene.traverse((o) => { if (o.isSkinnedMesh) skin = o; });

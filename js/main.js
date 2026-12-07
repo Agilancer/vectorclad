@@ -25,6 +25,7 @@ import { Post } from './post.js';
 import { Pilot, PILOT_AP, loadPilotModel } from './pilot.js';
 import { Rides, RIDE_CARDS } from './rides.js';
 import { fadeMaterials, updateFade } from './backFade.js';
+import { lowMemory } from './device.js';
 
 const V3 = THREE.Vector3;
 const $ = (s) => document.querySelector(s);
@@ -98,6 +99,14 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // The millipede is clipped where it hasn't yet crawled out of its portal (js/millipede.js)
 renderer.localClippingEnabled = true;
+// A phone that runs short of memory can take the WebGL context away. The textures let go of their images once
+// uploaded there (js/device.js), so the game can't rebuild itself in place: start the page again instead.
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  console.warn('VECTORCLAD: WebGL context lost; reloading');
+  const go = () => location.reload();
+  if (document.hidden) document.addEventListener('visibilitychange', go, { once: true }); else setTimeout(go, 400);
+});
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.6, 9000);
@@ -107,15 +116,15 @@ const settings = Object.assign({ sound: true, music: true, shadows: !isTouch, in
 // Bloom, glare, ambient occlusion and god rays (js/post.js) for the High and Ultra graphics settings
 const post = new Post(renderer, scene, camera, SUN_DIR);
 const TIERS = ['low', 'high', 'ultra'];
-// Auto: Ultra to begin with, a step down whenever play runs slow for a while (see pace())
-const autoGfx = { tier: 'ultra', t0: 0, n: 0, slow: 0 };
+// Auto: Ultra to begin with (High on a phone or tablet), a step down whenever play runs slow for a while (see pace())
+const autoGfx = { tier: lowMemory ? 'high' : 'ultra', t0: 0, n: 0, slow: 0 };
 const graphicsTier = () => (settings.graphics === 'auto' ? autoGfx.tier : TIERS.includes(settings.graphics) ? settings.graphics : 'high');
 
 function applyGraphics() {
   const tier = graphicsTier();
   post.setQuality(tier);
-  // Ultra's shadows are twice as sharp
-  const size = tier === 'ultra' ? 4096 : 2048, sh = world && world.sun.shadow;
+  // Ultra's shadows are twice as sharp. A phone keeps a quarter of the memory for them.
+  const size = (tier === 'ultra' ? 4096 : 2048) >> (lowMemory ? 1 : 0), sh = world && world.sun.shadow;
   if (sh && sh.mapSize.x !== size) {
     sh.mapSize.set(size, size);
     if (sh.map) { sh.map.dispose(); sh.map = null; }
@@ -1433,7 +1442,7 @@ function frame(now) {
   updateFade(camera, mech, cam.fade, spec.rise || 0);
 
   if (!(window.__mech && window.__mech.skipRender)) {
-    skipEmpty();
+    skipEmpty(post.active);
     if (post.active) {
       // A hit flashes red in from the edges and shakes the colors apart; low armor keeps a pulse of red
       const hit = mode === 'play' ? Math.exp(-P.hurtT * 3.5) : 0, low = mode === 'play' && P.alive ? smoothstep(0.3, 0.1, P.ap / apMax()) : 0;
@@ -1450,11 +1459,13 @@ function frame(now) {
  * between waves, stumps, idle particles) would still bind their shaders and upload their
  * uniforms every frame, and again for the shadow map: off the camera's layer while empty.
  */
-function skipEmpty() {
+function skipEmpty(glow) {
   scene.traverseVisible((o) => {
     if (!o.isMesh && !o.isPoints && !o.isLine) return;
     const g = o.geometry, n = o.isInstancedMesh ? o.count : g.isInstancedBufferGeometry ? g.instanceCount : g.drawRange.count;
     if (n > 0) o.layers.enable(0); else o.layers.disable(0);
+    // The glow pass's tags (js/post.js), in the same walk
+    if (glow) post.tagOne(o);
   });
 }
 

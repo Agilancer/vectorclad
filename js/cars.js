@@ -1,5 +1,5 @@
 import * as THREE from './three.js';
-import { CAR_SKINS } from './kitTiles.js';
+import { CAR_SKINS, ASSET_ATLASES } from './kitTiles.js';
 
 // ---------------------------------------------------------------------------
 // Cars: parked along the curbs and driving the streets.
@@ -187,7 +187,7 @@ export class Cars {
     this.free = [];
     this.spawnT = 0;
     this.time = 0;
-    const atlas = city.tex.cars, skin = skinTexture(city.M, { w: atlas.image.width, h: atlas.image.height });
+    const atlas = city.tex.cars, skin = skinTexture(city.M, ASSET_ATLASES.cars); // the full sheet's pixel size, whichever size was loaded
     // Parked along both curbs of every street in the city proper
     const spots = [];
     const curbGap = m(1.3);

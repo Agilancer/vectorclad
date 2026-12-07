@@ -252,14 +252,29 @@ class Buf {
     if (this.t) { this.uv.push(u, v); this.cell.push(c.u, c.v, c.w, c.h); this.mode.push(mode); }
     return this.n++;
   }
+  /**
+   * The city is millions of vertices, so they are packed tight: normals in bytes, atlas cells in 16-bit
+   * fractions of the sheet (both normalized, so the shaders read the same floats as before). Every
+   * attribute's stride stays a multiple of 4 bytes, or Metal (Safari) copies the buffer to widen it.
+   * Read them back with the attribute's getX/getY/... (js/destruct/skin.js), not the raw arrays.
+   */
   geometry() {
-    const g = new THREE.BufferGeometry();
+    const g = new THREE.BufferGeometry(), n = this.n;
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    // Normals: 3 signed bytes and a pad byte (the shader's vec3 normal takes the first three)
+    const nor = new Int8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      nor[i * 4] = Math.round(this.nor[i * 3] * 127);
+      nor[i * 4 + 1] = Math.round(this.nor[i * 3 + 1] * 127);
+      nor[i * 4 + 2] = Math.round(this.nor[i * 3 + 2] * 127);
+    }
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3)); // colors go past 1 (lit signs, glass)
     if (this.t) {
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-      g.setAttribute('aCell', new THREE.Float32BufferAttribute(this.cell, 4));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2)); // tile repeats: past what 16 bits can hold
+      const cell = new Uint16Array(n * 4);
+      for (let i = 0; i < n * 4; i++) cell[i] = Math.round(Math.min(1, Math.max(0, this.cell[i])) * 65535);
+      g.setAttribute('aCell', new THREE.BufferAttribute(cell, 4, true));
       g.setAttribute('aMode', new THREE.Float32BufferAttribute(this.mode, 1));
     }
     g.setIndex(this.n > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
@@ -271,7 +286,31 @@ class Buf {
 const _a = new V3(), _b = new V3(), _c = new V3(), _n = new V3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new V3();
 const WHITE = [1, 1, 1];
 
-// Unit shapes for props, appended with a transform
+/**
+ * A unit shape welded for props: props carry no UVs, so the vertices three.js keeps apart only for their UVs
+ * (a cylinder's seam, the centre point it repeats for every slice of a cap, a sphere's poles) become one.
+ * Same triangles, same normals, same look: a fifth fewer vertices in the city's props.
+ */
+function weld(g) {
+  const P = g.attributes.position, N = g.attributes.normal, map = new Map(), pos = [], nor = [], remap = new Uint32Array(P.count);
+  const q = (v) => Math.round(v * 1e4);
+  for (let i = 0; i < P.count; i++) {
+    const k = `${q(P.getX(i))},${q(P.getY(i))},${q(P.getZ(i))},${q(N.getX(i))},${q(N.getY(i))},${q(N.getZ(i))}`;
+    let j = map.get(k);
+    if (j === undefined) { j = pos.length / 3; map.set(k, j); pos.push(P.getX(i), P.getY(i), P.getZ(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); }
+    remap[i] = j;
+  }
+  const idx = [];
+  if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(remap[g.index.getX(i)]);
+  else for (let i = 0; i < P.count; i++) idx.push(remap[i]);
+  const w = new THREE.BufferGeometry();
+  w.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  w.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  w.setIndex(idx);
+  return w;
+}
+
+// Unit shapes for props, appended with a transform (welded below)
 const SHAPES = {
   box: new THREE.BoxGeometry(1, 1, 1),
   cyl: new THREE.CylinderGeometry(1, 1, 1, 10, 1),
@@ -285,6 +324,7 @@ const SHAPES = {
   sphere: new THREE.SphereGeometry(1, 10, 6),
   torus: new THREE.TorusGeometry(1, 0.07, 6, 40),
 };
+for (const k in SHAPES) SHAPES[k] = weld(SHAPES[k]);
 
 // ---------------------------------------------------------------------------
 // City

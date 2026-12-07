@@ -192,7 +192,10 @@ export function uploadMask(renderer, tex, box) {
 
 // ---- geometry ----------------------------------------------------------------------
 
-const ATTRS = ['position', 'normal', 'color', 'uv', 'aCell', 'aMode'];
+// How many components each attribute means: the city packs some (normals in 4 bytes, js/city.js), so the
+// stored item size can differ, and values are read through the attribute's getters, never the raw array
+const ATTRS = { position: 3, normal: 3, color: 3, uv: 2, aCell: 4, aMode: 1 };
+const GET = ['getX', 'getY', 'getZ', 'getW'];
 
 /**
  * Lift an owner's triangles out of the city meshes. Returns a list of skin parts
@@ -206,14 +209,14 @@ export function extractSkin(owner, g) {
     let part = byMat.get(mesh.material);
     if (!part) {
       part = { src: mesh.material, key: mesh.userData.mat, castShadow: mesh.castShadow, receiveShadow: mesh.receiveShadow, data: {}, n: 0 };
-      for (const name of ATTRS) if (geo.attributes[name]) part.data[name] = { size: geo.attributes[name].itemSize, v: [] };
+      for (const name in ATTRS) if (geo.attributes[name]) part.data[name] = { size: ATTRS[name], v: [] };
       byMat.set(mesh.material, part);
     }
     for (let k = r.i0; k < r.i1; k++) {
       const vi = I.getX(k);
       for (const name in part.data) {
         const A = geo.attributes[name], D = part.data[name];
-        for (let c = 0; c < D.size; c++) D.v.push(A.array[vi * D.size + c]);
+        for (let c = 0; c < D.size; c++) D.v.push(A[GET[c]](vi));
       }
       part.n++;
     }

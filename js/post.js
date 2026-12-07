@@ -1,4 +1,5 @@
 import * as THREE from './three.js';
+import { lowMemory } from './device.js';
 
 // ---------------------------------------------------------------------------
 // Post-processing for the High and Ultra graphics settings (Low draws straight to the canvas):
@@ -274,7 +275,7 @@ export class Post {
     this.w = w; this.h = h;
     const ultra = this.quality === 'ultra';
     // MSAA in place of the canvas's own; at high pixel ratios two samples are plenty
-    const samples = Math.min(this.renderer.capabilities.maxSamples, w * h > 4.5e6 ? 2 : 4);
+    const samples = Math.min(this.renderer.capabilities.maxSamples, w * h > 4.5e6 || lowMemory ? 2 : 4);
     const sceneT = new THREE.WebGLRenderTarget(w, h, { samples, colorSpace: THREE.SRGBColorSpace, depthTexture: new THREE.DepthTexture(w, h) });
     sceneT.texture.internalFormat = 'RGBA8';
     sceneT.isXRRenderTarget = true;
@@ -298,12 +299,17 @@ export class Post {
 
   /** Mark what glows for the glow pass: it can change as effects come and go (and skip what's empty: main.js) */
   tagGlow() {
-    this.scene.traverseVisible((o) => {
-      const m = o.material;
-      if (!m) return;
-      const g = o.layers.isEnabled(0) && (Array.isArray(m) ? m.some(glows) : glows(m));
-      if (g) o.layers.enable(GLOW_LAYER); else o.layers.disable(GLOW_LAYER);
-    });
+    this.scene.traverseVisible((o) => this.tagOne(o));
+    this.tagged = true;
+  }
+
+  /** Tag one object for the glow pass (main.js tags as it walks the scene; render() then needn't walk it again) */
+  tagOne(o) {
+    const m = o.material;
+    if (!m) return;
+    const g = o.layers.isEnabled(0) && (Array.isArray(m) ? m.some(glows) : glows(m));
+    if (g) o.layers.enable(GLOW_LAYER); else o.layers.disable(GLOW_LAYER);
+    this.tagged = true;
   }
 
   run(mesh, target) {
@@ -324,8 +330,9 @@ export class Post {
     R.render(scene, cam);
     R.autoClear = false;
 
-    // What glows, again, over the scene's depth
-    this.tagGlow();
+    // What glows, again, over the scene's depth (tagged by main.js's walk of the scene this frame, else here)
+    if (!this.tagged) this.tagGlow();
+    this.tagged = false;
     R.shadowMap.autoUpdate = false;
     R.setRenderTarget(T.glow);
     R.getClearColor(_clear);
