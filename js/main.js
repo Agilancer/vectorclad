@@ -24,6 +24,7 @@ import { titleDone, portraitPhone } from './title/title.js';
 import { Post } from './post.js';
 import { Pilot, PILOT_AP, loadPilotModel } from './pilot.js';
 import { Rides, RIDE_CARDS } from './rides.js';
+import { fadeMaterials, updateFade } from './backFade.js';
 
 const V3 = THREE.Vector3;
 const $ = (s) => document.querySelector(s);
@@ -199,7 +200,7 @@ const P = {
   ap: spec.ap, alive: true, hurtT: 99, deadT: 0, runT: 0, webT: 0, venomT: 0, pinT: 0, pullT: 0, pullK: 0, pullFrom: new V3(),
   chest: new V3(),
 };
-const cam = { dist: CAM_DIST_MIN, shake: 0, fov: 60, pivotY: 7, orbit: 0, orbitR: 15, orbitSpeed: 0.18, lookY: 4.6, orbitY: 5.6 };
+const cam = { dist: CAM_DIST_MIN, shake: 0, fov: 60, pivotY: 7, fade: 0, orbit: 0, orbitR: 15, orbitSpeed: 0.18, lookY: 4.6, orbitY: 5.6 };
 // loading | intro | frames (frame select) | loadout (before a drop) | drop (flown in) |
 // brief (held at the release for the tech-demo notice) | play | hangar (paused) | over
 let mode = 'loading';
@@ -1171,6 +1172,7 @@ function updateCamera(dt, speed) {
   const rise = spec.rise || 0, ph = 7.4 + rise;
   cam.pivotY = dropping ? P.pos.y + ph : damp(cam.pivotY, P.pos.y + ph, 10, dt);
   pivot.set(P.pos.x, cam.pivotY, P.pos.z);
+  let fadeT = 0;
   camera.near = 0.6;
   if (pilot.active && mode === 'play' && !cam.debugOrbit) {
     // On foot: through the pilot's eyes, or close over the shoulder
@@ -1181,7 +1183,8 @@ function updateCamera(dt, speed) {
     camDir.set(Math.sin(P.yaw) * Math.cos(P.pitch), Math.sin(P.pitch), Math.cos(P.yaw) * Math.cos(P.pitch));
     camRight.set(-Math.cos(P.yaw), 0, Math.sin(P.yaw));
     // Shoulder offset, pulled in when a wall is close on that side
-    let side = 4.4 + 0.8 * rise;
+    const sideFull = 4.4 + 0.8 * rise;
+    let side = sideFull;
     const sideHit = world.raycast(pivot, camRight, side + 1.2, { targets: false });
     if (sideHit) side = Math.max(0, sideHit.dist - 1.2);
     const origin = _t.copy(pivot).addScaledVector(camRight, side);
@@ -1198,6 +1201,10 @@ function updateCamera(dt, speed) {
     const back = _t2.copy(camDir).negate();
     const hit = world.raycast(origin, back, cam.dist, { targets: false });
     const dist = hit ? Math.max(3, hit.dist - 0.8) : cam.dist;
+    // With the shoulder offset given up to a wall, the camera sits straight behind the backpack, and a heavy frame's
+    // back pylons hide the gun arm: the frame's parts behind its right shoulder thin out in a window round the gun
+    // arm (js/backFade.js). With the full offset (the open ground) nothing fades.
+    if (!dropping) fadeT = smoothstep(0.2, 0.6, 1 - side / sideFull);
     camPos.copy(origin).addScaledVector(back, dist);
     camPos.y += 1.0;
     camPos.y = Math.max(camPos.y, world.groundHeight(camPos.x, camPos.z, camPos.y) + 0.8);
@@ -1243,7 +1250,10 @@ function updateCamera(dt, speed) {
     camera.position.set(...cam.free.pos);
     camera.lookAt(_t.set(...cam.free.look));
     cam.fov = cam.free.fov || cam.fov;
+    fadeT = 0;
   }
+  // On quickly, off slowly: running past an alley mouth (the side ray finding no wall for a moment) can't strobe it
+  cam.fade = damp(cam.fade, fadeT, fadeT > cam.fade ? 10 : 2, dt);
   // On portrait screens, widen the vertical FOV so the view is never narrower than it is tall;
   // otherwise an upright tablet crops the mech off the side of the screen.
   camera.fov = camera.aspect < 1 ? 2 * Math.atan(Math.tan(cam.fov * Math.PI / 360) / camera.aspect) * 180 / Math.PI : cam.fov;
@@ -1280,6 +1290,7 @@ const feetA = new V3(), feetB = new V3();
 const UPV = new V3(0, 1, 0);
 const spiderCtx = { player: P, camera };
 const shoulder = new V3(), armAim = new V3(), ARM_NEAR = 8;
+const faded = { mech: null, slots: null };
 const HELD = { speed: 0, gait: 0, ground: 0 };
 const ZERO = new V3(), NO_THRUST = { main: 0, vern: 0, calf: 0, sole: 0 };
 
@@ -1408,6 +1419,11 @@ function frame(now) {
       weapons: weapons.status(), camera, hard: hard.target, meters: METERS,
     });
   }
+
+  // The squeezed-in chase camera's fade (updateCamera), on the pose as drawn. Another frame or loadout brings new
+  // materials: they get the fade before they're first drawn.
+  if (mech !== faded.mech || weapons.slots !== faded.slots) { fadeMaterials(mech.root); faded.mech = mech; faded.slots = weapons.slots; }
+  updateFade(camera, mech, cam.fade, spec.rise || 0);
 
   if (!(window.__mech && window.__mech.skipRender)) {
     skipEmpty();
