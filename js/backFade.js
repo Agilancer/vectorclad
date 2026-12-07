@@ -14,11 +14,11 @@ const MAX = 0.7;   // the most of the pixels dropped, in the middle of the windo
 const WIN = 0.9;   // the window's radius round the gun arm, in world units at its depth (the Vanguard's size)
 // The solid zone round the gun arm (the Vanguard's size): round the shoulder (its box), the upper arm and forearm (to
 // the hand), and the gun (to the muzzle). It firms up over the last 30% inward
-const KEEP_SHOULDER = 1.1, KEEP_ARM = 0.8, KEEP_GUN = 0.6;
+const KEEP_SHOULDER = 0.85, KEEP_ARM = 0.6, KEEP_GUN = 0.45;
 
 const U = {
   uFade: { value: 0 },
-  uCut: { value: 0 },                     // view depth past which nothing fades (the shoulder's)...
+  uCut: { value: 0 },                     // view depth past which nothing fades (past the shoulder's)...
   uBand: { value: 1 },                    // ...ramping in to the full fade over this much depth toward the camera
   uSeg: { value: new THREE.Vector4() },   // the gun arm on screen, shoulder to muzzle, as (x, y) / depth
   uWin: { value: new THREE.Vector2() },   // the window's radius round it, in the same units: full fade, none
@@ -103,7 +103,8 @@ export function updateFade(camera, mech, amount, rise = 0) {
   const k = 1 + 0.3 * rise, r = (WIN * k) / ((dA + dB) / 2);
   U.uWin.value.set(r, 1.5 * r);
   U.uKeep.value.set(KEEP_SHOULDER * k, KEEP_ARM * k, KEEP_GUN * k);
-  // Nothing at or past the shoulder's depth thins; the pylons and pods behind it, all the way from 1.2 in front of it
-  U.uCut.value = dA;
-  U.uBand.value = 1.2;
+  // Nothing 1.5 past the shoulder's depth thins, the pylons and pods by it in full from the shoulder's depth in (the
+  // shoulder itself and the arm are in the solid zone; a bigger zone keeps the pylons' roots and hides the gun again)
+  U.uCut.value = dA + 1.5;
+  U.uBand.value = 1.5;
 }
