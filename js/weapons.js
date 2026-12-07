@@ -19,6 +19,8 @@ const _v = new V3();
 // off the crosshair line (cos: POINT_BLANK_OFF) with the aim point outside its cone. Walls only: no targets, no debris
 const POINT_BLANK_GAP = 0.4, POINT_BLANK_NEAR = 8, POINT_BLANK_OFF = 0.966;
 const WALLS = { targets: false, bodies: false };
+// muzzleRay's answer, reused shot to shot (every caller copies what it keeps): base is the way before any spread
+const RAY = { pos: new V3(), dir: new V3(), base: new V3(), blank: false, muzzle: new V3(), fwd: new V3() };
 
 // ---------------------------------------------------------------------------
 // Definitions
@@ -502,35 +504,41 @@ export class WeaponSystem {
 
   /**
    * Where a round leaves and which way: from the muzzle as drawn, toward the aim point. A hand gun goes point-blank
-   * (pointBlank) only where it can't fire from there: its muzzle is buried in a wall (a ray from the frame's centreline
-   * at shoulder height out to it meets one), or its arm is held out of a wall (Mech.guardArms) and either its line to
-   * the aim point is blocked within POINT_BLANK_NEAR or, with the aim point outside the barrel's cone, its barrel is
-   * turned off the crosshair line. A free arm fires from its muzzle as before, whatever is in the way (the crosshair
-   * can see over a ledge that a gun lower down hits). A target outside the cone (closer than 2, or more than about 72
-   * degrees off the barrel) is fired at straight down the barrel, as before.
-   * Returns { pos, dir, blank, muzzle, fwd }: muzzle and fwd are the muzzle as drawn and its barrel, for the flash.
+   * (pointBlank) only where it can't fire from there, and only while its arm is held out of a wall (Mech.guardArms: a
+   * free arm's pose was just tested and is clear, so it costs no raycast): its muzzle is buried in a wall (a ray from the
+   * frame's centreline at shoulder height out to it meets one), its line to the aim point is blocked within
+   * POINT_BLANK_NEAR, or, with the aim point outside the barrel's cone, its barrel is turned off the crosshair line. A
+   * free arm fires from its muzzle as before, whatever is in the way (the crosshair can see over a ledge that a gun lower
+   * down hits). A target outside the cone (closer than 2, or more than about 72 degrees off the barrel) is fired at
+   * straight down the barrel, as before.
+   * Returns RAY, { pos, dir, blank, muzzle, fwd } (muzzle and fwd: the muzzle as drawn and its barrel), reused call to
+   * call. again: the next pellet of the same blast, from the same start (only the spread is new).
    */
-  muzzleRay(s, aim, spread = 0) {
-    const muz = s.model.muzzles[s.muzzleIdx++ % s.model.muzzles.length];
-    const arm = s.slot.id === 'rightHand' ? 0 : s.slot.id === 'leftHand' ? 1 : -1;
-    const muzzle = muz.getWorldPosition(new V3()), fwd = _f.copy(FWD).applyQuaternion(muz.getWorldQuaternion(_q));
-    _d.subVectors(aim.point, muzzle);
-    const far = _d.length();
-    _d.divideScalar(Math.max(far, 1e-6));
-    const cone = far >= 2 && _d.dot(fwd) >= 0.3;
-    let blank = false;
-    if (arm >= 0 && this.mech.guarded) {
-      blank = this.buried(arm, muzzle) || (this.mech.guarded(arm) && (cone
+  muzzleRay(s, aim, spread = 0, again = false) {
+    const R = RAY;
+    if (!again) {
+      const muz = s.model.muzzles[s.muzzleIdx++ % s.model.muzzles.length];
+      const arm = s.slot.id === 'rightHand' ? 0 : s.slot.id === 'leftHand' ? 1 : -1;
+      const muzzle = muz.getWorldPosition(R.muzzle), fwd = R.fwd.copy(FWD).applyQuaternion(muz.getWorldQuaternion(_q));
+      _d.subVectors(aim.point, muzzle);
+      const far = _d.length();
+      _d.divideScalar(Math.max(far, 1e-6));
+      const cone = far >= 2 && _d.dot(fwd) >= 0.3;
+      R.blank = arm >= 0 && !!this.mech.guarded && this.mech.guarded(arm) && (this.buried(arm, muzzle) || (cone
         ? !!this.world.raycast(muzzle, _d, Math.min(far - 0.5, POINT_BLANK_NEAR), WALLS)
         : !(aim.dir && fwd.dot(aim.dir) >= POINT_BLANK_OFF)));
+      if (R.blank) this.pointBlank(arm, muzzle, aim);
+      else {
+        _p.copy(muzzle);
+        if (!cone) _d.copy(fwd);
+      }
+      R.pos.copy(_p);
+      R.base.copy(_d);
     }
-    if (blank) this.pointBlank(arm, muzzle, aim);
-    else {
-      _p.copy(muzzle);
-      if (!cone) _d.copy(fwd);
-    }
-    if (spread) _d.x += rand(-spread, spread), _d.y += rand(-spread, spread), _d.z += rand(-spread, spread);
-    return { pos: _p.clone(), dir: _d.normalize().clone(), blank, muzzle, fwd: fwd.clone() };
+    R.dir.copy(R.base);
+    if (spread) R.dir.x += rand(-spread, spread), R.dir.y += rand(-spread, spread), R.dir.z += rand(-spread, spread);
+    R.dir.normalize();
+    return R;
   }
 
   /** Whether the muzzle p of arm `arm` is inside a wall: seen from the frame's centreline at shoulder height */
@@ -564,11 +572,14 @@ export class WeaponSystem {
     _p.copy(sh).addScaledVector(_d, Math.max(0, Math.min(reach, (hit ? hit.dist : far) - POINT_BLANK_GAP)));
   }
 
-  /** A shot's flash (r from muzzleRay): at the muzzle; point-blank, a smaller one where it starts and one at the gun */
+  /**
+   * A shot's flash (r from muzzleRay): at the muzzle; point-blank, a smaller one where it starts and a glint at the gun,
+   * both along the shot (a carried gun's barrel points at the sky)
+   */
   flash(r, color, size) {
     if (!r.blank) { this.fx.muzzle(r.pos, r.dir, color, size, this.carrier || undefined); return; }
     this.fx.muzzle(r.pos, r.dir, color, size * 0.45, this.carrier || undefined);
-    this.fx.muzzle(r.muzzle, r.fwd, color, size * 0.4, this.carrier || undefined);
+    this.fx.muzzle(r.muzzle, r.dir, color, size * 0.25, this.carrier || undefined);
   }
 
   shoot(s, aim) {
@@ -595,7 +606,7 @@ export class WeaponSystem {
       case 'pellet': {
         let r;
         for (let i = 0; i < def.pellets; i++) {
-          r = this.muzzleRay(s, aim, def.spread);
+          r = this.muzzleRay(s, aim, def.spread, i > 0);
           this.spawnTracer(r.pos, r.dir, def, 0xffd890, 2.5, 0.55 + Math.random() * 0.2);
         }
         const pos = r.pos;

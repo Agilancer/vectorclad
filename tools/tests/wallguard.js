@@ -5,9 +5,15 @@
 //           (Mech.guardArms), the hand, the middle of the gun and the muzzle must be out of the wall (seen from the
 //           frame's centreline at shoulder height, as the guard sees them), the gun must show in the chase view with the
 //           rest of the frame hidden (only the wall can hide it then), and every round must start in the open and hit
-//           the wall within 3 (point-blank: Weapons.muzzleRay).
+//           the wall within 3 (point-blank: Weapons.muzzleRay). The arm is carried, not held overhead: up no more than
+//           GUARD_UP (75 degrees) at the shoulder, the elbow folded (over 25 degrees), the barrel well up (over 45
+//           degrees) and the muzzle, level, no further from the shoulder than an arm and a half's length.
 //   right:  the wall on the frame's right (the camera's side), facing along it, 1.55 off it (a heavy frame's shoulder is
-//           in the wall there) and 2.2. The gun must be out of the wall and the rounds must start in the open.
+//           in the wall there) and 2.2. The gun must be out of the wall, the rounds must start in the open and leave
+//           from the muzzle, and the barrel must line up with them (within 5 degrees: a tucked arm's wrist turns the gun
+//           back onto its line).
+//   corner: nose first as above until the arm is up, then turned in place to have the wall on the right: the arm must
+//           pick again (up or in) and come down out of the carry, the gun out of the wall.
 //   along:  walking forward along a wall on the right, 2.2 off it, firing. The gun is clear of it: no arm may swing
 //           (up or in) by more than 0.1 rad, the swing must never turn back (no bobbing), and every round must leave
 //           from the muzzle as drawn (within 0.1).
@@ -53,20 +59,28 @@ const INSTALL = () => {
   const D = G.world.destruct;
   if (D) for (const k of ['bullet', 'blast', 'beam']) D[k] = () => {};
 
-  // Rounds: where each starts, which way it goes, and how far from the right gun's muzzle as drawn
-  const W = G.weapons;
+  // Rounds: where each starts, which way it goes, how far from the right gun's muzzle as drawn, and the angle between
+  // that muzzle's barrel and the round's way (degrees)
+  const W = G.weapons, Q = G.mech.root.quaternion.constructor;
   window.__rounds = [];
   for (const k of ['spawnBolt', 'spawnTracer', 'spawnRocket']) {
     const f = W[k].bind(W);
     W[k] = (pos, dir, ...a) => {
-      const s = W.slots.rightHand, muz = s && s.model.muzzles.map((m) => m.getWorldPosition(new V3()).distanceTo(pos));
-      window.__rounds.push({ pos: pos.clone(), dir: dir.clone(), from: G.P.pos.clone().setY(pos.y), muz: muz ? Math.min(...muz) : Infinity });
+      const s = W.slots.rightHand;
+      let muz = Infinity, ang = 180;
+      if (s) for (const m of s.model.muzzles) {
+        const d = m.getWorldPosition(new V3()).distanceTo(pos);
+        if (d >= muz) continue;
+        muz = d;
+        ang = Math.acos(Math.min(1, new V3(0, 0, 1).applyQuaternion(m.getWorldQuaternion(new Q())).dot(dir.clone().normalize()))) * 180 / Math.PI;
+      }
+      window.__rounds.push({ pos: pos.clone(), dir: dir.clone(), from: G.P.pos.clone().setY(pos.y), muz, ang });
       return f(pos, dir, ...a);
     };
   }
   // Every frame after the game's: each arm's swing (up and in), the right arm's swing per frame, and how far into a wall
   // the right hand, the middle of its gun and its muzzle are, seen from the centreline at shoulder height
-  window.__track = { raise: [0, 0], tuck: [0, 0], into: 0, n: 0, series: [] };
+  window.__track = { raise: [0, 0], tuck: [0, 0], into: 0, n: 0, series: [], pose: null };
   const into = (o, p) => {
     const v = p.clone().sub(o), len = v.length();
     if (len < 1e-3) return 0;
@@ -86,6 +100,12 @@ const INSTALL = () => {
     const h = A.hand.getWorldPosition(new V3()), mz = (gun.userData.muzzle || A.mount).getWorldPosition(new V3());
     T.into = Math.max(T.into, into(c, h) + into(c, h.clone().add(mz).multiplyScalar(0.5)) + into(c, mz));
     T.n++;
+    // The carry as it stands: the barrel's angle above level (degrees), the muzzle's distance out from the shoulder
+    // (level), and the elbow's fold (degrees, from the forearm's angle to the upper arm)
+    const fwd = new V3(0, 0, 1).transformDirection((gun.userData.muzzle || A.mount).matrixWorld), e = A.elbow.getWorldPosition(new V3());
+    const ua = e.clone().sub(s).normalize(), fa = h.clone().sub(e).normalize();
+    T.pose = { up: Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180 / Math.PI, out: Math.hypot(mz.x - s.x, mz.z - s.z),
+      arm: s.distanceTo(e) + e.distanceTo(h), fold: Math.acos(Math.max(-1, Math.min(1, ua.dot(fa)))) * 180 / Math.PI };
   };
   requestAnimationFrame(loop);
   return best && { dist: +best.dist.toFixed(1) };
@@ -105,6 +125,13 @@ const PLACE = ([gap, turn, along]) => {
   P.vel.set(0, 0, 0);
   G.mech.resetFeet();
   for (const s of Object.values(G.weapons.slots)) if (s.def.ammo) { s.ammo = s.def.ammo; s.reloadT = 0; }
+};
+
+// Turn the frame in place to `turn` off facing the wall, leaving the arms as they are
+const TURN = (turn) => {
+  const G = window.__mech, P = G.P, W = window.__wall;
+  const f = W.n.clone().negate().applyAxisAngle(new W.n.constructor(0, 1, 0), turn);
+  P.yaw = P.bodyYaw = Math.atan2(f.x, f.z);
 };
 
 // Pixels of the right gun in the chase view: renders with and without it. hide: the rest of the frame hidden too
@@ -129,19 +156,20 @@ const GUN_PX = (hide) => {
 };
 
 // The rounds fired: how many started inside a wall (behind something, seen from the frame's own axis at the round's
-// height), of the rest how many first hit something within 3 of their start (the wall in the frame's face), and how
-// many left more than 0.1 from the right gun's muzzle as drawn
+// height), of the rest how many first hit something within 3 of their start (the wall in the frame's face), how many
+// left more than 0.1 from the right gun's muzzle as drawn, and of those that did leave from it, the most any went off
+// its barrel's line (degrees)
 const ROUNDS = () => {
   const G = window.__mech;
-  let inside = 0, close = 0, off = 0;
+  let inside = 0, close = 0, off = 0, ang = 0;
   for (const r of window.__rounds) {
-    if (r.muz > 0.1) off++;
+    if (r.muz > 0.1) off++; else ang = Math.max(ang, r.ang);
     const v = r.pos.clone().sub(r.from), len = v.length();
     if (len > 1e-3 && G.world.raycast(r.from, v.divideScalar(len), len, { props: true })) { inside++; continue; }
     const h = G.world.raycast(r.pos, r.dir, 3, { props: true });
     if (h) close++;
   }
-  return { n: window.__rounds.length, inside, close, off };
+  return { n: window.__rounds.length, inside, close, off, ang };
 };
 
 (async () => {
@@ -173,12 +201,21 @@ const ROUNDS = () => {
     await page.evaluate((id) => window.__mech.setFrame(id), id);
     await page.waitForFunction((id) => window.__mech.mech.frameId === id || id === 'vanguard', id, { timeout: 30000 });
     await wait(1.5);
-    for (const [spot, gap, turn, along] of [['nose', 1.55, 0.63], ['right', 1.55, Math.PI / 2], ['right', 2.2, Math.PI / 2], ['along', 2.2, Math.PI / 2, 12], ['open', 40, Math.PI]]) {
+    for (const [spot, gap, turn, along] of [['nose', 1.55, 0.63], ['right', 1.55, Math.PI / 2], ['right', 2.2, Math.PI / 2], ['corner', 1.55, 0.63], ['along', 2.2, Math.PI / 2, 12], ['open', 40, Math.PI]]) {
       await page.evaluate(PLACE, [gap, turn, along || 0]);
       await wait(0.8);
       await page.evaluate(() => { window.__rounds.length = 0; Object.assign(window.__track, { raise: [0, 0], tuck: [0, 0], into: 0, n: 0, series: [], on: true }); });
       await page.mouse.down();
       if (spot === 'along') await page.keyboard.down('KeyW');
+      // Round the corner: up nose first, then turned to have the wall on the right (measured from there on)
+      let upFirst = 0;
+      if (spot === 'corner') {
+        await wait(0.5);
+        upFirst = await page.evaluate(() => window.__mech.mech.w.raise[0]);
+        await page.evaluate(TURN, Math.PI / 2);
+        await wait(1.0);
+        await page.evaluate(() => { window.__rounds.length = 0; Object.assign(window.__track, { raise: [0, 0], tuck: [0, 0], series: [] }); });
+      }
       // (the clearance once the arm has had a quarter second to swing)
       await wait(0.25);
       await page.evaluate(() => { window.__track.into = 0; window.__track.n = 0; });
@@ -198,15 +235,20 @@ const ROUNDS = () => {
         if (dir && Math.sign(d) !== dir) turns++;
         dir = Math.sign(d);
       }
+      const P = T.pose;
       const info = `up ${deg(T.raise[0])}/${deg(T.raise[1])} deg, in ${deg(T.tuck[0])}/${deg(T.tuck[1])} deg, ${turns} turns, ` +
         `into the wall ${T.into.toFixed(2)} at most over the last ${T.n} frames` + (spot === 'nose' ? `, gun ${px} px alone, ${pxFrame} px with the frame` : '') +
-        `; ${R.n} rounds, ${R.inside} started inside a wall, ${R.close} hit within 3, ${R.off} left away from the muzzle`;
+        `; ${R.n} rounds, ${R.inside} started inside a wall, ${R.close} hit within 3, ${R.off} left away from the muzzle, ` +
+        `the rest at most ${R.ang.toFixed(1)} deg off the barrel; barrel ${P.up.toFixed(0)} deg up, muzzle ${P.out.toFixed(2)} out, elbow ${P.fold.toFixed(0)} deg`;
       const swing = Math.max(T.raise[0], T.tuck[0]);
       if (spot === 'nose') {
         check(swing > 0.1 && T.into < 0.05 && px > 0, `${id} nose first: the gun swings out of the wall and shows (${info})`);
         check(R.n > 0 && !R.inside && R.close === R.n, `${id} nose first: every round starts in front of the wall and hits it`);
+        check(T.raise[0] < 1.32 && P.fold > 25 && P.up > 45 && P.out < 1.5 * P.arm, `${id} nose first: carried up by the head, not held overhead (up ${deg(T.raise[0])} deg at the shoulder, elbow ${P.fold.toFixed(0)} deg, barrel ${P.up.toFixed(0)} deg up, muzzle ${P.out.toFixed(2)} out for an arm of ${P.arm.toFixed(2)})`);
       } else if (spot === 'right') {
-        check(T.into < 0.05 && R.n > 0 && !R.inside, `${id} wall on the right ${gap} off: the gun stays out of it and the rounds start in the open (${info})`);
+        check(T.into < 0.05 && R.n > 0 && !R.inside && !R.off && R.ang < 5, `${id} wall on the right ${gap} off: the gun stays out of it, the rounds leave the muzzle along the barrel (${info})`);
+      } else if (spot === 'corner') {
+        check(upFirst > 0.3 && T.raise[0] < 0.1 && T.into < 0.05, `${id} round the corner: up ${deg(upFirst)} deg nose first, then down out of the carry once the wall is alongside (${info})`);
       } else if (spot === 'along') {
         check(swing < 0.1 && !turns && R.n > 0 && !R.off, `${id} walking along a wall on the right ${gap} off: no swing, no bobbing, rounds from the muzzle (${info})`);
       } else {

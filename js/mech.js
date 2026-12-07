@@ -202,13 +202,17 @@ const _up = new V3(0, 1, 0);
 const _ap = new V3(), _af = new V3(), _ad = new V3(), _as = new V3(), _at = new V3(), _ax = new V3(1, 0, 0);
 const _aq = new THREE.Quaternion(), _aq0 = new THREE.Quaternion(), _aqp = new THREE.Quaternion(), _aqi = new THREE.Quaternion(), _aqt = new THREE.Quaternion();
 // guardArms(): a gun inside a wall (deeper than GUARD_TOUCH) turns the guard on; it then holds the gun GUARD_PAD clear,
-// and lets go once the arm's own pose is GUARD_PAD clear. The arm swings up (about the wall's level line, at most
-// GUARD_UP) for a wall across the barrel, or in toward the body (about the vertical, at most GUARD_IN) for one alongside
-// it. The swing only drops back once the pose needs GUARD_DEAD less, so the walk cycle can't bob the arm.
-export const GUARD_PAD = 0.5, GUARD_UP = 1.75, GUARD_IN = 0.7;
+// and lets go once the arm's own pose is GUARD_PAD clear. For a wall across the barrel the arm comes up into a high
+// carry: up at the shoulder about the wall's level line (at most GUARD_UP, about 75 degrees), the elbow folding the
+// forearm up to GUARD_BEND as much again toward the vertical leaned GUARD_BACK (about 30 degrees) away from the wall, so
+// the gun rides up and back by the head, muzzle up. For one alongside it the arm comes in toward the body (about the
+// vertical at the shoulder, at most GUARD_IN), the wrist turning the gun back onto its line. The swing only drops back
+// once the pose needs GUARD_DEAD less, so the walk cycle can't bob the arm.
+export const GUARD_PAD = 0.5, GUARD_UP = 1.31, GUARD_IN = 0.7, GUARD_BEND = 0.6, GUARD_BACK = 0.5;
 const GUARD_TOUCH = 0.02, GUARD_DEAD = 0.15;
 const _ws = new V3(), _wc = new V3(), _wh = new V3(), _wm = new V3(), _wg = new V3(), _wf = new V3(), _wx = new V3(), _wy = new V3();
-const _wv = new V3(), _wn = new V3(), _wk = new V3(), _wq = new THREE.Quaternion();
+const _wv = new V3(), _wn = new V3(), _wk = new V3(), _we = new V3(), _wa = new V3(), _wt = new V3(), _wu = new V3();
+const _wq = new THREE.Quaternion(), _wq2 = new THREE.Quaternion(), _wqh = new THREE.Quaternion(), _aqh = new THREE.Quaternion();
 
 export class Thruster {
   /**
@@ -455,7 +459,7 @@ export class Mech {
     this.prevCos = 1;
     // Each arm's wall guard (guardArms): on, which way (up or in), the swing it holds, the line it swings up about, and
     // which way round the vertical is in toward the body
-    this.guard = [0, 1].map(() => ({ on: false, mode: 'up', hold: 0, ax: new V3(1, 0, 0), side: 1 }));
+    this.guard = [0, 1].map(() => ({ on: false, mode: 'up', along: false, hold: 0, ax: new V3(1, 0, 0), side: 1 }));
     // The aiming arms are solved onto the target last, after the whole pose including whatever a frame's own animate()
     // adds on top of this one (an upright stance, a dash lean): see finishArms()
     const animate = this.animate;
@@ -1215,8 +1219,9 @@ export class Mech {
       // (recoil goes on in finishArms(), around the aim solve: folded in before it, so the solve slides the gun back
       // along its line, and a small lift after it)
       A.sh.rotation.set(shx, shy, shz);
-      A.elbow.rotation.x = elx;
-      A.hand.rotation.x = -0.05;
+      // (whole: the wall guard turns the elbow and the wrist about other axes than their hinges, guardArms)
+      A.elbow.rotation.set(elx, 0, 0);
+      A.hand.rotation.set(-0.05, 0, 0);
       A.pauldron.rotation.x = -shx * 0.4;
     }
 
@@ -1332,12 +1337,14 @@ export class Mech {
    * the wall itself. With the pose final (aimed and kicked), each gun arm is tested against the world, st.wall(origin,
    * unit dir, max) giving the first wall along a ray ({ dist, normal }, or null), from the frame's centreline at shoulder
    * height (always in the open) to the hand, the middle of the gun and the muzzle. Only a gun actually inside something
-   * turns the guard on. The arm then swings, at the shoulder, by the least angle that holds the gun GUARD_PAD clear: in
-   * toward the body about the vertical for a wall alongside the barrel, or up and away about the wall's own level line
-   * for one across it (or when tucking in can't clear it), to a high ready by the head. The guard lets go once the arm's
-   * own pose is GUARD_PAD clear; the swing drops back only by more than GUARD_DEAD at a time, and is eased (up or in at
-   * 12, back at 6). Returns whether any arm was moved. A guarded arm whose barrel can't reach the aim point fires
-   * point-blank (Weapons.muzzleRay).
+   * turns the guard on. The arm then moves by the least that holds the gun GUARD_PAD clear: in toward the body at the
+   * shoulder for a wall alongside the barrel, the wrist turning the gun back to point the way it did; or, for one across
+   * it (or when tucking in can't clear it), up into a high carry, the shoulder swinging up and away about the wall's own
+   * level line and the elbow folding with it. Up or in is picked again when the wall turns well past the line between
+   * them, or whenever the hold is back to nothing (a frame that went up at a corner and slides on along the wall comes
+   * down and in). The guard lets go once the arm's own pose is GUARD_PAD clear; the swing drops back only by more than
+   * GUARD_DEAD at a time, and is eased (up or in at 12, back at 6). Returns whether any arm was moved. A guarded arm
+   * whose barrel can't reach the aim point fires point-blank (Weapons.muzzleRay).
    */
   guardArms(dt, st) {
     const w = this.w;
@@ -1350,6 +1357,7 @@ export class Mech {
       A.sh.updateMatrixWorld(true);
       _ws.setFromMatrixPosition(A.sh.matrixWorld);
       _wc.setFromMatrixPosition(this.root.matrixWorld).setY(_ws.y);
+      _we.setFromMatrixPosition(A.elbow.matrixWorld).sub(_ws);
       _wh.setFromMatrixPosition(A.hand.matrixWorld).sub(_ws);
       _wm.setFromMatrixPosition(muz.matrixWorld).sub(_ws);
       _wg.addVectors(_wh, _wm).multiplyScalar(0.5);
@@ -1365,11 +1373,21 @@ export class Mech {
       A.sh.parent.getWorldQuaternion(_aqp);
       _aqi.copy(_aqp).invert();
       if (w.tuck[i]) {
-        _aq.setFromAxisAngle(_wy.set(0, g.side, 0), w.tuck[i]).premultiply(_aqi).multiply(_aqp);
+        _wq.setFromAxisAngle(_wy.set(0, g.side, 0), w.tuck[i]);
+        // The wrist turns the gun back by as much (in the elbow's frame as it stood), so it points the way it did
+        A.hand.parent.getWorldQuaternion(_wqh);
+        _aq.copy(_wq).invert().premultiply(_aqh.copy(_wqh).invert()).multiply(_wqh);
+        A.hand.quaternion.premultiply(_aq);
+        _aq.copy(_wq).premultiply(_aqi).multiply(_aqp);
         A.sh.quaternion.premultiply(_aq);
       }
       if (w.raise[i]) {
-        _aq.setFromAxisAngle(g.ax, w.raise[i]).premultiply(_aqi).multiply(_aqp);
+        // The high carry: the elbow folds the forearm toward the vertical, then the shoulder swings up
+        this.guardCarry(g, w.raise[i]);
+        A.sh.getWorldQuaternion(_wqh);
+        _aq.copy(_wq2).premultiply(_aqh.copy(_wqh).invert()).multiply(_wqh);
+        A.elbow.quaternion.premultiply(_aq);
+        _aq.copy(_wq).premultiply(_aqi).multiply(_aqp);
         A.sh.quaternion.premultiply(_aq);
       }
       moved = true;
@@ -1384,26 +1402,38 @@ export class Mech {
 
   /**
    * Turn arm g's guard on or off, and set the swing it holds (g.hold), from its unguarded pose: the shoulder _ws, the
-   * centreline beside it _wc, and the hand, the middle of the gun and the muzzle (_wh, _wg, _wm, from the shoulder).
+   * centreline beside it _wc, the elbow _we, and the hand, the middle of the gun and the muzzle (_wh, _wg, _wm, all from
+   * the shoulder).
    */
   guardHold(g, dt, yaw) {
     if (!g.on) {
-      if (this.guardInto(null, 0) < GUARD_TOUCH) return;
+      if (this.guardInto(g, null, 0, 0) < GUARD_TOUCH) return;
       g.on = true;
       g.hold = 0;
       // Which way out: in toward the body for a wall alongside the barrel (its face within 60 degrees of the barrel's
-      // line), up for one across it. In: round the vertical the way that takes the muzzle off the wall
-      _wx.copy(_wk).setY(0);
-      _wv.copy(_wf).setY(0);
-      const along = _wx.lengthSq() > 0.09 && _wv.lengthSq() > 0.04 && Math.abs(_wx.normalize().dot(_wv.normalize())) < 0.5;
-      g.mode = along ? 'in' : 'up';
-      g.side = _wv.crossVectors(_up, _wm).dot(_wk) < 0 ? -1 : 1;
+      // line), up for one across it
+      g.along = this.guardAlong(0.5);
+      g.mode = g.along ? 'in' : 'up';
+      this.guardSide(g);
       this.guardAxis(g, 1, yaw);
-    } else if (!this.guardInto(null, GUARD_PAD)) {
+    } else if (!this.guardInto(g, null, 0, GUARD_PAD)) {
       g.on = false;
       g.hold = 0;
       return;
-    } else this.guardAxis(g, 1 - Math.exp(-4 * dt), yaw);
+    } else {
+      this.guardAxis(g, 1 - Math.exp(-4 * dt), yaw);
+      // Up or in again whenever the hold is back to nothing, and while held once the wall has turned well past the
+      // line between them (40 and 53 degrees off the barrel's line either way, so a wall near it can't flick the arm
+      // between the two): in only if that clears it
+      const along = this.guardAlong(!g.hold ? 0.5 : g.along ? 0.6 : 0.4);
+      if (along !== g.along) {
+        g.along = along;
+        if (along && g.mode === 'up') {
+          this.guardSide(g);
+          if (this.guardSwing(g, 'in') >= 0) { g.mode = 'in'; g.hold = 0; }
+        } else if (!along && g.mode === 'in') { g.mode = 'up'; g.hold = 0; }
+      }
+    }
     let need = this.guardSwing(g, g.mode);
     // A wall alongside that tucking in can't clear (the shoulder deep in it, or a corner): up instead
     if (need < 0 && g.mode === 'in') {
@@ -1413,6 +1443,18 @@ export class Mech {
     }
     need = Math.abs(need);
     if (need > g.hold || need < g.hold - GUARD_DEAD) g.hold = need;
+  }
+
+  /** Whether the wall the gun is deepest in (_wk) runs alongside the barrel: |cos| of the angle between them under c */
+  guardAlong(c) {
+    _wx.copy(_wk).setY(0);
+    _wv.copy(_wf).setY(0);
+    return _wx.lengthSq() > 0.09 && _wv.lengthSq() > 0.04 && Math.abs(_wx.normalize().dot(_wv.normalize())) < c;
+  }
+
+  /** Which way round the vertical tucking in turns: the way that takes the muzzle off the wall (_wk) */
+  guardSide(g) {
+    g.side = _wv.crossVectors(_up, _wm).dot(_wk) < 0 ? -1 : 1;
   }
 
   /** Ease g's swing-up line (by k) toward the level line along the wall the gun is deepest in (_wk) */
@@ -1429,14 +1471,38 @@ export class Mech {
   }
 
   /**
-   * How far the hand, the middle of the gun and the muzzle, turned about the shoulder by q (none: as posed), are inside
-   * the walls, each seen from the centreline and run on `pad` past: summed. The deepest hit's normal goes into _wk.
+   * The high carry at swing th, as world turns: _wq the shoulder's, up th about g.ax, and _wq2 the elbow's, taken before
+   * it (in the pose as it stands): the forearm (_we to _wh) folded GUARD_BEND * th (no further) toward the vertical
+   * leaned GUARD_BACK away from the wall, as it will stand once swung. Its axis is square to the forearm, so the forearm
+   * doesn't roll.
    */
-  guardInto(q, pad) {
+  guardCarry(g, th) {
+    _wq.setFromAxisAngle(g.ax, th);
+    // That line seen from before the swing (the swing and the lean are both about g.ax); the forearm turned toward it
+    _wu.copy(_up).applyAxisAngle(g.ax, GUARD_BACK - th);
+    _wt.subVectors(_wh, _we);
+    _wa.crossVectors(_wt, _wu);
+    const l = _wa.length();
+    if (l < 1e-4) _wq2.identity();
+    else _wq2.setFromAxisAngle(_wa.divideScalar(l), Math.min(GUARD_BEND * th, _wt.angleTo(_wu)));
+  }
+
+  /**
+   * How far the hand, the middle of the gun and the muzzle are inside the walls, each seen from the centreline and run on
+   * `pad` past, summed: as posed (mode null), or with g's arm moved by th, as guardArms moves it ('up': guardCarry;
+   * 'in': the shoulder turns th about the vertical and the wrist turns the gun back, so the gun only moves with the
+   * hand). The deepest hit's normal goes into _wk.
+   */
+  guardInto(g, mode, th, pad) {
+    if (mode === 'up') this.guardCarry(g, th);
+    else if (mode === 'in') {
+      _wt.copy(_wh).applyQuaternion(_wq.setFromAxisAngle(_wy.set(0, g.side, 0), th)).sub(_wh);
+    }
     let sum = 0, deep = 0;
     for (const p of [_wh, _wg, _wm]) {
       _wv.copy(p);
-      if (q) _wv.applyQuaternion(q);
+      if (mode === 'up') _wv.sub(_we).applyQuaternion(_wq2).add(_we).applyQuaternion(_wq);
+      else if (mode === 'in') _wv.add(_wt);
       _wv.add(_ws).sub(_wc);
       const len = _wv.length();
       if (len < 1e-3) continue;
@@ -1454,8 +1520,8 @@ export class Mech {
    * furthest out (0 if none does much better than staying put).
    */
   guardSwing(g, mode) {
-    const max = mode === 'up' ? GUARD_UP : GUARD_IN, ax = mode === 'up' ? g.ax : _wy.set(0, g.side, 0);
-    const into = (th) => this.guardInto(_wq.setFromAxisAngle(ax, th), GUARD_PAD);
+    const max = mode === 'up' ? GUARD_UP : GUARD_IN;
+    const into = (th) => this.guardInto(g, mode, th, GUARD_PAD);
     const at0 = into(0);
     if (!at0) return 0;
     const N = 8;
