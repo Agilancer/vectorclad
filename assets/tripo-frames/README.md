@@ -140,17 +140,27 @@ point against its muzzle as drawn (within 0.1) and records the pylon blades' ang
 least 50 degrees in a dash). Auric, Viridian and Alabaster
 (`HEAVY`) also fire a bazooka and a hand-held mega beam at it.
 
-A frame pressed up to a building holds its gun inside it: aimed down the crosshair line or at the ready,
-the gun is longer than the gap, and turned at an angle to the wall its shoulder can be nearer the wall
-than its hand is wide of the shoulder. So after the aim and the kick, `Mech.guardArms()` tests each gun
-arm against the world (shoulder to hand, shoulder to muzzle, and along the gun, each run half a unit
-past its end) and swings it up at the shoulder, about the wall's own level line, by the least angle that
-clears it, up to 100 degrees: to a high ready by the head, up and away from the wall. It eases up
-quickly and down slowly (at once when the frame is moved: `resetFeet()`). While an arm is up more than
-about 6 degrees its gun fires point-blank (`Weapons.pointBlank()`): the round, rocket or beam starts 0.4
-in front of whatever is between the shoulder and the aim point, on that line, no further out than the
-gun reaches. From the muzzle it would go up the barrel into the sky; before the guard, a round fired
-from a muzzle inside a building went through it (a ray that starts inside a box doesn't hit it). In the
-open nothing moves. `tools/tests/wallguard.js` stands each frame nose first into a facade at an angle,
-alongside one, and in the open, and checks that the gun is out of the wall and in view, that every round
-starts in the open and hits the wall, and that no arm moves in the open.
+A frame pressed up to a building can hold its gun inside it: aimed down the crosshair line or at the
+ready, the gun is longer than the gap, and turned at an angle to the wall its shoulder can be nearer the
+wall than its hand is wide of the shoulder. So after the aim and the kick, `Mech.guardArms()` tests each
+gun arm against the buildings and the ground, from the frame's centreline at shoulder height (so it sees
+a wall the shoulder is already in) out to the hand, the middle of the gun and the muzzle. Only a gun
+that is actually inside something moves its arm. A wall alongside the barrel brings the arm in toward
+the body, up to 40 degrees (`GUARD_IN`); a wall ahead, or one the tuck can't clear, swings it up at the
+shoulder about the wall's level line, up to 100 degrees (`GUARD_UP`), to a high ready by the head. Once
+it has moved, the arm keeps the gun half a unit clear (`GUARD_PAD`) and lets go only when the gun would
+be that clear at rest; it follows a bigger angle at once but a smaller one only past about 9 degrees
+(`GUARD_DEAD`), so the walk's sway can't bob it. It eases out at 12 a second and back at 6 (at once when
+the frame is moved: `resetFeet()`). Walking along a building with the gun clear of it moves nothing.
+
+Shots still leave the drawn muzzle whenever its line to the aim point is clear and the aim point is in
+front of the barrel (`Weapons.muzzleRay()`). Only when that line is blocked within 8, the muzzle is
+inside a wall, or a moved arm's barrel points away from the aim point does the gun fire point-blank
+(`Weapons.pointBlank()`): the round, rocket or beam starts 0.4 in front of whatever is between the
+shoulder and the aim point, on that line, no further out than the gun reaches, with a small flash there
+and another at the muzzle. Before the guard, a round fired from a muzzle inside a building went through
+it (a ray that starts inside a box doesn't hit it). `tools/tests/wallguard.js` stands each frame nose
+first into a facade at an angle, with the facade on its right at 1.55 and 2.2, walking along it while
+firing, and in the open. It checks that the gun is out of the wall and in view, that every round starts
+in the open (at the muzzle wherever the gun is clear), that nose-first rounds hit the wall, and that
+walking along the facade and the open move no arm.
