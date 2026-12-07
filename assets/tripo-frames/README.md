@@ -132,16 +132,19 @@ frame's velocity (`weapons.carrier`), so they stay on the muzzle instead of bein
 
 The chase camera looks over the right shoulder, further out and higher on a bigger frame (`rise`). A
 wall on that side pulls the offset in, and then the camera sits straight behind the backpack, where a
-heavy frame's back pylons hide the gun arm. So the frame's parts behind its right shoulder are dithered
-thin in a window round the gun arm on screen, from the shoulder out to the muzzle (`js/backFade.js`):
-from a fifth of the offset lost to three fifths, up to 70% of their pixels drop out, and the gun and its
-hand show through the pylons. The gun arm itself stays solid: a zone round the shoulder, the arm and the
-gun never thins (in 3D, so a Tripo frame's one skinned mesh splits along it). The fade comes on quickly
-and goes off slowly, so running past an alley mouth can't strobe it, and it eases off while the gun arm
-is swung up out of a wall (`w.raise`), clear of the pack. With the full offset (the open ground) nothing
-fades. Raising the camera instead pushes the frame off the bottom of the screen (its pitch is the aim),
-and on the left shoulder the body hides the right hand. A frame walked nose-first into a wall still has
-its gun inside the wall, where no camera can show it.
+heavy frame's back pylons hide the gun arm. So whatever of the frame stands between the camera and its
+right gun is dithered thin (`js/backFade.js`): only in the gun's footprint on screen (from just behind
+the hand out to the muzzle, about a gun's width either side, softening out to twice that) and only where
+it is nearer the camera than the gun there, so a gun already in view thins nothing. From a fifth of the
+offset lost to three fifths, up to 70% of those pixels drop out, and the gun and its hand show through
+the pylons. The gun arm itself stays solid: a zone round the shoulder, the arm and the gun never thins
+(in 3D, so a Tripo frame's one skinned mesh splits along it). The fade comes on quickly; once the offset
+is back it holds for 0.3 s (`FADE_HOLD` in `main.js`), so running past an alley mouth can't strobe it,
+then goes off as quickly. It eases off while the gun arm is swung up out of a wall (`w.raise`), clear of
+the pack. With the full offset (the open ground) nothing fades. Raising the camera instead pushes the
+frame off the bottom of the screen (its pitch is the aim), and on the left shoulder the body hides the
+right hand. A frame walked nose-first into a wall still has its gun inside the wall, where no camera can
+show it.
 
 `tools/tests/aim.js` measures each barrel against the aim point on every frame of a burst (the shot's own
 frame included) and after it, and fires Vanguard, Auric and Cobalt (`CHASE`) at the real crosshair
@@ -159,12 +162,17 @@ wall than its hand is wide of the shoulder. So after the aim and the kick, `Mech
 gun arm against the buildings and the ground, from the frame's centreline at shoulder height (so it sees
 a wall the shoulder is already in) out to the hand, the middle of the gun and the muzzle. Only a gun
 that is actually inside something moves its arm. A wall alongside the barrel brings the arm in toward
-the body, up to 40 degrees (`GUARD_IN`); a wall ahead, or one the tuck can't clear, swings it up at the
-shoulder about the wall's level line, up to 100 degrees (`GUARD_UP`), to a high ready by the head. Once
-it has moved, the arm keeps the gun half a unit clear (`GUARD_PAD`) and lets go only when the gun would
-be that clear at rest; it follows a bigger angle at once but a smaller one only past about 9 degrees
-(`GUARD_DEAD`), so the walk's sway can't bob it. It eases out at 12 a second and back at 6 (at once when
-the frame is moved: `resetFeet()`). Walking along a building with the gun clear of it moves nothing.
+the body, up to 40 degrees (`GUARD_IN`); a wall ahead, or one the tuck can't clear, brings it up into a
+high carry: the shoulder swings up about the wall's level line, up to 75 degrees (`GUARD_UP`), and the
+elbow folds the forearm by up to 0.6 of that (`GUARD_BEND`) toward the vertical leaned 30 degrees back
+from the wall (`GUARD_BACK`), so the gun rides up and back by the head, muzzle up. A tucked arm's wrist
+turns the gun back as far, so its barrel stays on the shot's line. Up or in is picked again whenever the
+hold is back to nothing, and while held when the wall's face turns well past the line between them (a
+frame that went up nose first and turns to slide along the wall comes down and in). Once it has moved,
+the arm keeps the gun half a unit clear (`GUARD_PAD`) and lets go only when the gun would be that clear
+at rest; it follows a bigger angle at once but a smaller one only past about 9 degrees (`GUARD_DEAD`),
+so the walk's sway can't bob it. It eases out at 12 a second and back at 6 (at once when the frame is
+moved: `resetFeet()`). Walking along a building with the gun clear of it moves nothing.
 
 Shots still leave the drawn muzzle wherever they can (`Weapons.muzzleRay()`): a free arm fires from it
 as before, whatever is in the way (the crosshair can see over a ledge that a gun lower down hits). Only
@@ -177,4 +185,7 @@ fired from a muzzle inside a building went through it (a ray that starts inside 
 `tools/tests/wallguard.js` stands each frame nose first into a facade at an angle, with the facade on
 its right at 1.55 and 2.2, walking along it while firing, and in the open. It checks that the gun is out
 of the wall and in view, that every round starts in the open (at the muzzle wherever the gun is clear),
-that nose-first rounds hit the wall, and that walking along the facade and the open move no arm.
+that nose-first rounds hit the wall, that the nose-first arm is carried (at most 75 degrees up, the
+elbow folded, the barrel up and the muzzle near the shoulder), that a tucked barrel lines up with its
+rounds, that turning from nose first to the wall alongside brings the arm down, and that walking along
+the facade and the open move no arm.

@@ -59,6 +59,8 @@ const BOOST_DRAIN = 1 / 2.5;
 // CAM_DIST_MAX; the game starts zoomed all the way in.
 const PITCH_MAX = 1.55;
 const CAM_DIST_MIN = 9, CAM_DIST_MAX = 26;
+// The back fade (js/backFade.js) holds this long after the camera gets its shoulder offset back, then goes
+const FADE_HOLD = 0.3;
 
 // Saves live under vectorclad.* keys. Builds before the move to this repo saved under
 // fs07.*: read those when no vectorclad.* save exists yet; the next save writes the new key.
@@ -200,7 +202,7 @@ const P = {
   ap: spec.ap, alive: true, hurtT: 99, deadT: 0, runT: 0, webT: 0, venomT: 0, pinT: 0, pullT: 0, pullK: 0, pullFrom: new V3(),
   chest: new V3(),
 };
-const cam = { dist: CAM_DIST_MIN, shake: 0, fov: 60, pivotY: 7, fade: 0, orbit: 0, orbitR: 15, orbitSpeed: 0.18, lookY: 4.6, orbitY: 5.6 };
+const cam = { dist: CAM_DIST_MIN, shake: 0, fov: 60, pivotY: 7, fade: 0, fadeHold: 0, orbit: 0, orbitR: 15, orbitSpeed: 0.18, lookY: 4.6, orbitY: 5.6 };
 // loading | intro | frames (frame select) | loadout (before a drop) | drop (flown in) |
 // brief (held at the release for the tech-demo notice) | play | hangar (paused) | over
 let mode = 'loading';
@@ -1252,8 +1254,10 @@ function updateCamera(dt, speed) {
     cam.fov = cam.free.fov || cam.fov;
     fadeT = 0;
   }
-  // On quickly, off slowly: running past an alley mouth (the side ray finding no wall for a moment) can't strobe it
-  cam.fade = damp(cam.fade, fadeT, fadeT > cam.fade ? 10 : 2, dt);
+  // On quickly; off as quickly, once it has wanted to go off for FADE_HOLD: running past an alley mouth (the side ray
+  // finding no wall for a moment) can't strobe it, and the speckle doesn't hang on once the offset is back
+  cam.fadeHold = fadeT >= cam.fade - 1e-3 ? FADE_HOLD : Math.max(0, cam.fadeHold - dt);
+  if (fadeT >= cam.fade || !cam.fadeHold) cam.fade = damp(cam.fade, fadeT, 10, dt);
   // On portrait screens, widen the vertical FOV so the view is never narrower than it is tall;
   // otherwise an upright tablet crops the mech off the side of the screen.
   camera.fov = camera.aspect < 1 ? 2 * Math.atan(Math.tan(cam.fov * Math.PI / 360) / camera.aspect) * 180 / Math.PI : cam.fov;
