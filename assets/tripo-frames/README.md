@@ -155,12 +155,13 @@ the frame is moved: `resetFeet()`). Walking along a building with the gun clear 
 
 Shots still leave the drawn muzzle whenever its line to the aim point is clear and the aim point is in
 front of the barrel (`Weapons.muzzleRay()`). Only when that line is blocked within 8, the muzzle is
-inside a wall, or a moved arm's barrel points away from the aim point does the gun fire point-blank
-(`Weapons.pointBlank()`): the round, rocket or beam starts 0.4 in front of whatever is between the
-shoulder and the aim point, on that line, no further out than the gun reaches, with a small flash there
-and another at the muzzle. Before the guard, a round fired from a muzzle inside a building went through
-it (a ray that starts inside a box doesn't hit it). `tools/tests/wallguard.js` stands each frame nose
-first into a facade at an angle, with the facade on its right at 1.55 and 2.2, walking along it while
-firing, and in the open. It checks that the gun is out of the wall and in view, that every round starts
-in the open (at the muzzle wherever the gun is clear), that nose-first rounds hit the wall, and that
-walking along the facade and the open move no arm.
+inside a wall, or a moved arm's barrel is turned off the crosshair line (more than about 15 degrees)
+with the aim point outside its cone does the gun fire point-blank (`Weapons.pointBlank()`): the round,
+rocket or beam starts 0.4 in front of whatever is between the shoulder and the aim point, on that line,
+no further out than the gun reaches, with a small flash there and another at the muzzle. Before the
+guard, a round fired from a muzzle inside a building went through it (a ray that starts inside a box
+doesn't hit it). `tools/tests/wallguard.js` stands each frame nose first into a facade at an angle, with
+the facade on its right at 1.55 and 2.2, walking along it while firing, and in the open. It checks that
+the gun is out of the wall and in view, that every round starts in the open (at the muzzle wherever the
+gun is clear), that nose-first rounds hit the wall, and that walking along the facade and the open move
+no arm.
