@@ -11,6 +11,14 @@ const _p = new V3();
 const _d = new V3();
 const _t = new V3();
 const _q = new THREE.Quaternion();
+const _f = new V3();
+const _c = new V3();
+const _v = new V3();
+// Point-blank (muzzleRay): a round starts POINT_BLANK_GAP in front of the wall. A guarded arm's gun goes point-blank
+// when its line to the aim point is blocked within POINT_BLANK_NEAR, or when it is turned more than about 15 degrees
+// off the crosshair line (cos: POINT_BLANK_OFF) with the aim point outside its cone. Walls only: no targets, no debris
+const POINT_BLANK_GAP = 0.4, POINT_BLANK_NEAR = 8, POINT_BLANK_OFF = 0.966;
+const WALLS = { targets: false, bodies: false };
 
 // ---------------------------------------------------------------------------
 // Definitions
@@ -492,46 +500,108 @@ export class WeaponSystem {
     if (s.ammo <= 0) { s.reloadT = def.reload; this.sound.reload(); }
   }
 
+  /**
+   * Where a round leaves and which way: from the muzzle as drawn, toward the aim point. A hand gun goes point-blank
+   * (pointBlank) only where it can't fire from there: its muzzle is buried in a wall (a ray from the frame's centreline
+   * at shoulder height out to it meets one), or its arm is held out of a wall (Mech.guardArms) and either its line to
+   * the aim point is blocked within POINT_BLANK_NEAR or, with the aim point outside the barrel's cone, its barrel is
+   * turned off the crosshair line. A free arm fires from its muzzle as before, whatever is in the way (the crosshair
+   * can see over a ledge that a gun lower down hits). A target outside the cone (closer than 2, or more than about 72
+   * degrees off the barrel) is fired at straight down the barrel, as before.
+   * Returns { pos, dir, blank, muzzle, fwd }: muzzle and fwd are the muzzle as drawn and its barrel, for the flash.
+   */
   muzzleRay(s, aim, spread = 0) {
     const muz = s.model.muzzles[s.muzzleIdx++ % s.model.muzzles.length];
-    muz.getWorldPosition(_p);
-    _d.subVectors(aim.point, _p);
-    const fwd = _t.copy(FWD).applyQuaternion(muz.getWorldQuaternion(_q));
-    if (_d.lengthSq() < 4 || _d.normalize().dot(fwd) < 0.3) _d.copy(fwd);
+    const arm = s.slot.id === 'rightHand' ? 0 : s.slot.id === 'leftHand' ? 1 : -1;
+    const muzzle = muz.getWorldPosition(new V3()), fwd = _f.copy(FWD).applyQuaternion(muz.getWorldQuaternion(_q));
+    _d.subVectors(aim.point, muzzle);
+    const far = _d.length();
+    _d.divideScalar(Math.max(far, 1e-6));
+    const cone = far >= 2 && _d.dot(fwd) >= 0.3;
+    let blank = false;
+    if (arm >= 0 && this.mech.guarded) {
+      blank = this.buried(arm, muzzle) || (this.mech.guarded(arm) && (cone
+        ? !!this.world.raycast(muzzle, _d, Math.min(far - 0.5, POINT_BLANK_NEAR), WALLS)
+        : !(aim.dir && fwd.dot(aim.dir) >= POINT_BLANK_OFF)));
+    }
+    if (blank) this.pointBlank(arm, muzzle, aim);
+    else {
+      _p.copy(muzzle);
+      if (!cone) _d.copy(fwd);
+    }
     if (spread) _d.x += rand(-spread, spread), _d.y += rand(-spread, spread), _d.z += rand(-spread, spread);
-    return { pos: _p.clone(), dir: _d.normalize().clone() };
+    return { pos: _p.clone(), dir: _d.normalize().clone(), blank, muzzle, fwd: fwd.clone() };
+  }
+
+  /** Whether the muzzle p of arm `arm` is inside a wall: seen from the frame's centreline at shoulder height */
+  buried(arm, p) {
+    const sh = this.mech.arms[arm].sh.getWorldPosition(_t);
+    _c.setFromMatrixPosition(this.mech.root.matrixWorld).setY(sh.y);
+    _v.subVectors(p, _c);
+    const len = _v.length();
+    return len > 1e-3 && !!this.world.raycast(_c, _v.divideScalar(len), len, WALLS);
+  }
+
+  /**
+   * Point-blank (into _p, _d): the round leaves from just in front of whatever is between the shoulder and the aim point
+   * (the wall, mostly), on the line between them, no further out than the gun reaches. A shoulder inside the wall itself
+   * is taken back to just short of it, on the way out to it from the centreline.
+   */
+  pointBlank(arm, muzzle, aim) {
+    const sh = this.mech.arms[arm].sh.getWorldPosition(_t);
+    _c.setFromMatrixPosition(this.mech.root.matrixWorld).setY(sh.y);
+    _v.subVectors(sh, _c);
+    const out = _v.length();
+    if (out > 1e-3) {
+      const h = this.world.raycast(_c, _v.divideScalar(out), out, WALLS);
+      if (h) sh.copy(_c).addScaledVector(_v, Math.max(0, h.dist - POINT_BLANK_GAP));
+    }
+    const reach = muzzle.distanceTo(sh);
+    _d.subVectors(aim.point, sh);
+    const far = _d.length();
+    _d.divideScalar(Math.max(far, 1e-6));
+    const hit = this.world.raycast(sh, _d, Math.min(far, reach + 1), { props: true });
+    _p.copy(sh).addScaledVector(_d, Math.max(0, Math.min(reach, (hit ? hit.dist : far) - POINT_BLANK_GAP)));
+  }
+
+  /** A shot's flash (r from muzzleRay): at the muzzle; point-blank, a smaller one where it starts and one at the gun */
+  flash(r, color, size) {
+    if (!r.blank) { this.fx.muzzle(r.pos, r.dir, color, size, this.carrier || undefined); return; }
+    this.fx.muzzle(r.pos, r.dir, color, size * 0.45, this.carrier || undefined);
+    this.fx.muzzle(r.muzzle, r.fwd, color, size * 0.4, this.carrier || undefined);
   }
 
   shoot(s, aim) {
     const def = s.def;
     switch (def.kind) {
       case 'beam': {
-        const { pos, dir } = this.muzzleRay(s, aim);
-        this.spawnBolt(pos, dir, def);
-        this.fx.muzzle(pos, dir, def.color, 1.1, this.carrier || undefined);
-        this.sound.beam(pos);
+        const r = this.muzzleRay(s, aim);
+        this.spawnBolt(r.pos, r.dir, def);
+        this.flash(r, def.color, 1.1);
+        this.sound.beam(r.pos);
         s.recoil = 1;
         break;
       }
       case 'bullet': {
-        const { pos, dir } = this.muzzleRay(s, aim, def.spread);
-        this.spawnTracer(pos, dir, def, 0xffc46a, 3.5, 2.5);
-        this.fx.muzzle(pos, dir, 0xffa040, 0.55, this.carrier || undefined);
-        this.sound.gun(pos);
-        // brass
+        const r = this.muzzleRay(s, aim, def.spread), pos = r.muzzle;
+        this.spawnTracer(r.pos, r.dir, def, 0xffc46a, 3.5, 2.5);
+        this.flash(r, 0xffa040, 0.55);
+        this.sound.gun(r.pos);
+        // brass, from the gun
         this.fx.sparks.emit(pos.x, pos.y - 0.3, pos.z, rand(-3, 3), rand(3, 6), rand(-3, 3), 0.7, 0.12, 0.1, 1, 0.75, 0.3, 1, 0.6, 0.4, 0.2, 1, 0.5, -30);
         s.recoil = 0.35;
         break;
       }
       case 'pellet': {
-        let pos;
+        let r;
         for (let i = 0; i < def.pellets; i++) {
-          const r = this.muzzleRay(s, aim, def.spread);
-          pos = r.pos;
+          r = this.muzzleRay(s, aim, def.spread);
           this.spawnTracer(r.pos, r.dir, def, 0xffd890, 2.5, 0.55 + Math.random() * 0.2);
         }
-        _d.subVectors(aim.point, pos).normalize();
-        this.fx.muzzle(pos, _d, 0xffa040, 1.6, this.carrier || undefined);
+        const pos = r.pos;
+        r.dir.subVectors(aim.point, pos).normalize();
+        this.flash(r, 0xffa040, 1.6);
+        _d.copy(r.dir);
         for (let i = 0; i < 6; i++) this.fx.smoke.emit(pos.x, pos.y, pos.z, _d.x * rand(4, 10), _d.y * rand(4, 10) + 1, _d.z * rand(4, 10), 1.2, 0.8, 3, 0.7, 0.7, 0.7, 0.4, 0.75, 0.75, 0.75, 0, 2.5, 0.5);
         this.sound.shotgun(pos);
         this.onShake(pos, 0.25);
@@ -539,11 +609,12 @@ export class WeaponSystem {
         break;
       }
       case 'rocket': {
-        const { pos, dir } = this.muzzleRay(s, aim);
+        const r = this.muzzleRay(s, aim), { pos, dir } = r;
         this.spawnRocket(pos, dir, def, 'rocket');
-        this.fx.muzzle(pos, dir, 0xffa040, 1.5, this.carrier || undefined);
-        if (s.model.rear) {
-          s.model.rear.getWorldPosition(_t);
+        this.flash(r, 0xffa040, 1.5);
+        // The back-blast, from behind the rocket as it starts (point-blank: not from the raised tube)
+        if (r.blank || s.model.rear) {
+          if (r.blank) _t.copy(pos).addScaledVector(dir, -1.5); else s.model.rear.getWorldPosition(_t);
           for (let i = 0; i < 10; i++) this.fx.smoke.emit(_t.x, _t.y, _t.z, -dir.x * rand(6, 16) + rand(-2, 2), -dir.y * rand(6, 16) + rand(0, 2), -dir.z * rand(6, 16) + rand(-2, 2), rand(1.2, 2), 1, 4, 0.75, 0.72, 0.68, 0.55, 0.8, 0.78, 0.75, 0, 2, 0.5);
         }
         this.sound.rocket(pos);
@@ -552,11 +623,11 @@ export class WeaponSystem {
         break;
       }
       case 'grenade': {
-        const { pos, dir } = this.muzzleRay(s, aim);
+        const r = this.muzzleRay(s, aim), { pos, dir } = r;
         dir.y += 0.12;
         dir.normalize();
         this.spawnRocket(pos, dir, def, 'grenade');
-        this.fx.muzzle(pos, dir, 0xffa040, 0.9, this.carrier || undefined);
+        this.flash(r, 0xffa040, 0.9);
         this.sound.thump(pos);
         s.spinTarget += s.model.spinStep;
         s.recoil = 0.8;
@@ -590,7 +661,7 @@ export class WeaponSystem {
       if (s.charge >= def.charge) {
         s.charge = 0;
         s.beamT = def.duration;
-        this.startMega(s);
+        this.startMega(s, aim);
       }
       return;
     }
@@ -601,15 +672,17 @@ export class WeaponSystem {
     this.sound.charge(_p, def.charge);
   }
 
-  startMega(s) {
+  startMega(s, aim) {
     const core = new THREE.Mesh(BEAM_GEO, beamMaterial(s.def.color, 1.2));
     const outer = new THREE.Mesh(BEAM_GEO, beamMaterial(s.def.color, 0.0));
     core.renderOrder = outer.renderOrder = 6;
     core.frustumCulled = outer.frustumCulled = false;
     this.scene.add(core, outer);
     s.beam = { core, outer, age: 0 };
-    s.model.muzzles[0].getWorldPosition(_p);
-    this.fx.flash(_p, 9, s.def.color, 0.25, this.carrier);
+    // From where the beam starts (point-blank: in front of the wall, with a smaller flash)
+    const r = this.muzzleRay(s, aim);
+    _p.copy(r.pos);
+    this.fx.flash(_p, r.blank ? 4 : 9, s.def.color, 0.25, this.carrier);
     this.fx.light(_p, s.def.color, 80, 0.3, 50);
     this.onShake(_p, 0.6);
     this.megas.push(s);

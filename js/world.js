@@ -432,7 +432,7 @@ export class World {
    * or null; collider is the box that was hit, if any. Trees are hit (as the target)
    * when `trees` is set, which it is by default for rays that hit targets.
    */
-  raycast(o, d, maxDist, { targets = true, pad = 0, trees = targets, props = false } = {}) {
+  raycast(o, d, maxDist, { targets = true, pad = 0, trees = targets, props = false, bodies = true } = {}) {
     let best = maxDist, normal = null, target = null, collider = null, struct = null;
     if (targets) {
       for (const t of this.targets) {
@@ -508,7 +508,8 @@ export class World {
       if (tmx < tmz) { tmx += tdx; i += sx; } else { tmz += tdz; j += sz; }
     }
     // Fallen and falling pieces
-    if (this.destruct) {
+    // (bodies: false leaves out the pieces flying loose, as a mech's arms do: Mech.guardArms)
+    if (this.destruct && bodies) {
       const h = this.destruct.rayBodies(o, d, best);
       if (h) { best = h.t; target = null; struct = h.s; normal = new V3(h.nx, h.ny, h.nz); collider = h.s.ref; }
     }
