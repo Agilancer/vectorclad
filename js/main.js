@@ -1282,8 +1282,8 @@ const spiderCtx = { player: P, camera };
 const shoulder = new V3(), armAim = new V3(), ARM_NEAR = 8;
 const HELD = { speed: 0, gait: 0, ground: 0 };
 const ZERO = new V3(), NO_THRUST = { main: 0, vern: 0, calf: 0, sole: 0 };
-// What the arms keep their guns out of (Mech.guardArms): buildings and the ground, not the spiders
-const wallAt = (o, d, max) => world.raycast(o, d, max, { targets: false });
+// What the arms keep their guns out of (Mech.guardArms): buildings and the ground, not the spiders or loose debris
+const wallAt = (o, d, max) => world.raycast(o, d, max, { targets: false, bodies: false });
 
 function frame(now) {
   requestAnimationFrame(frame);
