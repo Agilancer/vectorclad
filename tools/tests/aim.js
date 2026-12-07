@@ -6,7 +6,9 @@
 // Usage: node tools/tests/aim.js [frame ...]   (server: python -m http.server 8251 --directory <repo>)
 //   MAX_DEG=4 is the largest barrel error allowed while aiming. SHOTS=0 skips the pictures. CHASE=vanguard,auric,cobalt
 //   are the frames also fired at the real crosshair (standing, dashing forward and sideways, in the air) with the barrels
-//   drawn in the game view, and every round's spawn point checked against its muzzle as that frame draws it.
+//   drawn in the game view, and every round's spawn point checked against its muzzle as that frame draws it. Mid-burst
+//   the crosshair ray is stopped 2 units in front of the frame for 0.1 s, so the near-hit stand-in (ARM_NEAR) is fired
+//   through. Barrels are measured against the point the arms were given: the crosshair's hit, or that stand-in.
 //   HEAVY=auric,viridian,alabaster are the frames also fired at it with the big guns: a bazooka in the right hand and a
 //   mega beam in the left (its beam holds the kick up for 1.4 s), checked on the rocket's frame and through the beam.
 const { chromium } = require('playwright');
@@ -156,7 +158,9 @@ const save = (url, file) => fs.writeFileSync(file, Buffer.from(url.split(',')[1]
     });
   });
   // Watch every frame after the arms are finished (aim solve and recoil): each barrel's angle off the line from its
-  // muzzle to the aim point, into __rec while it is set, and the barrel lines moved onto the guns
+  // muzzle to the point the arms were given, into __rec while it is set, and the barrel lines moved onto the guns. That
+  // point is the crosshair's hit, or, when the hit is nearer than ARM_NEAR (js/main.js), the point ARM_NEAR down the
+  // crosshair line that stands in for it (near: true)
   const HOOK = () => {
     const G = window.__mech, m = G.mech, W = G.weapons, T = window.__THREE;
     if (m.__hooked) return;
@@ -171,8 +175,9 @@ const save = (url, file) => fs.writeFileSync(file, Buffer.from(url.split(',')[1]
         if (!aim || !s || !s.model.muzzles.length) return;
         const muz = s.model.muzzles[0], p = muz.getWorldPosition(new T.Vector3());
         const fwd = new T.Vector3(0, 0, 1).applyQuaternion(muz.getWorldQuaternion(new T.Quaternion()));
-        const deg = Math.acos(Math.min(1, fwd.dot(aim.point.clone().sub(p).normalize()))) * 180 / Math.PI;
-        if (window.__rec) window.__rec.push({ i, deg, r: this.w.recoil[i], a: this.w.aim[i] });
+        const at = st.aimPoint || aim.point, near = at.distanceToSquared(aim.point) > 1e-6;
+        const deg = Math.acos(Math.min(1, fwd.dot(at.clone().sub(p).normalize()))) * 180 / Math.PI;
+        if (window.__rec) window.__rec.push({ i, deg, r: this.w.recoil[i], a: this.w.aim[i], near });
         const e = p.clone().addScaledVector(fwd, 400), a = L.geometry.attributes.position;
         a.setXYZ(0, p.x, p.y, p.z); a.setXYZ(1, e.x, e.y, e.z); a.needsUpdate = true;
       });
@@ -193,15 +198,15 @@ const save = (url, file) => fs.writeFileSync(file, Buffer.from(url.split(',')[1]
     };
   };
   // A burst's record, per hand: the worst barrel error on the frames a shot went off (its recoil jumped), and over
-  // every frame from the first shot on
+  // every frame from the first shot on, and how many of those frames had a near hit in place of the crosshair's
   const burst = (rec) => [0, 1].map((i) => {
-    let prev = 0, shots = 0, shot = 0, all = 0, on = false;
+    let prev = 0, shots = 0, shot = 0, all = 0, near = 0, on = false;
     for (const f of rec.filter((f) => f.i === i)) {
       if (f.r > prev + 0.05) { shots++; shot = Math.max(shot, f.deg); on = true; }
-      if (on) all = Math.max(all, f.deg);
+      if (on) { all = Math.max(all, f.deg); near += f.near ? 1 : 0; }
       prev = f.r;
     }
-    return { shots, shot: +shot.toFixed(2), all: +all.toFixed(2) };
+    return { shots, shot: +shot.toFixed(2), all: +all.toFixed(2), near };
   });
   // Every round, rocket and beam frame leaves within SPAWN_LIMIT of its muzzle as drawn that frame
   const SPAWN_LIMIT = 0.1;
@@ -344,7 +349,18 @@ const save = (url, file) => fs.writeFileSync(file, Buffer.from(url.split(',')[1]
         await page.evaluate(() => { window.__rec = []; window.__spawn = []; });
         await page.mouse.down({ button: 'left' });
         await page.mouse.down({ button: 'right' });
-        await wait(0.6);
+        // Mid-burst, something crosses the crosshair just in front of the frame for 0.1 s (debris, a passing unit): the
+        // crosshair ray (cast from the frame's depth) stops on it 2 units out, and the arms take the point ARM_NEAR down
+        // the crosshair line instead
+        await wait(0.3);
+        await page.evaluate(() => {
+          const G = window.__mech, c = G.camera, T = window.__THREE, d = c.getWorldDirection(new T.Vector3());
+          const depth = G.P.pos.clone().setY(G.P.pos.y + 6.2).sub(c.position).dot(d);
+          window.__target = c.position.clone().addScaledVector(d, Math.max(0, depth) + 2);
+        });
+        await wait(0.1);
+        await page.evaluate(() => { window.__target = null; });
+        await wait(0.2);
         await page.screenshot({ path: path.join(OUT, `${id}_crosshair_${how}.png`) });
         spawned(how, await page.evaluate(() => { const r = window.__spawn; window.__spawn = null; return r; }));
         // The pylons in a dash: spread out like wings, at least 50 degrees off the vertical, never an upright V
@@ -357,7 +373,7 @@ const save = (url, file) => fs.writeFileSync(file, Buffer.from(url.split(',')[1]
         await page.mouse.up({ button: 'right' });
         for (const k of keys) await page.keyboard.up(k);
         const fired = burst(await page.evaluate(() => { const r = window.__rec; window.__rec = null; return r; }));
-        fired.forEach((b, i) => check(b.shots > 0 && b.shot <= FIRE_LIMIT[i] && (i === 0 || b.all <= FIRE_LIMIT[i]), `crosshair ${how}: ${i ? 'leftHand' : 'rightHand'} ${b.shots} shots, barrel at most ${b.shot}° off on a shot's frame, ${b.all}° through the burst`));
+        fired.forEach((b, i) => check(b.shots > 0 && b.near > 0 && b.shot <= FIRE_LIMIT[i] && (i === 0 || b.all <= FIRE_LIMIT[i]), `crosshair ${how}: ${i ? 'leftHand' : 'rightHand'} ${b.shots} shots, barrel at most ${b.shot}° off on a shot's frame, ${b.all}° through the burst (${b.near} frames on a near hit)`));
         await wait(2);
       }
       await page.evaluate(() => { window.__showLines = false; });
