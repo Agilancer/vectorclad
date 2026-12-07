@@ -139,3 +139,18 @@ fire through the `ARM_NEAR` stand-in too; the barrels are measured against the p
 point against its muzzle as drawn (within 0.1) and records the pylon blades' angle off the vertical (at
 least 50 degrees in a dash). Auric, Viridian and Alabaster
 (`HEAVY`) also fire a bazooka and a hand-held mega beam at it.
+
+A frame pressed up to a building holds its gun inside it: aimed down the crosshair line or at the ready,
+the gun is longer than the gap, and turned at an angle to the wall its shoulder can be nearer the wall
+than its hand is wide of the shoulder. So after the aim and the kick, `Mech.guardArms()` tests each gun
+arm against the world (shoulder to hand, shoulder to muzzle, and along the gun, each run half a unit
+past its end) and swings it up at the shoulder, about the wall's own level line, by the least angle that
+clears it, up to 100 degrees: to a high ready by the head, up and away from the wall. It eases up
+quickly and down slowly (at once when the frame is moved: `resetFeet()`). While an arm is up more than
+about 6 degrees its gun fires point-blank (`Weapons.pointBlank()`): the round, rocket or beam starts 0.4
+in front of whatever is between the shoulder and the aim point, on that line, no further out than the
+gun reaches. From the muzzle it would go up the barrel into the sky; before the guard, a round fired
+from a muzzle inside a building went through it (a ray that starts inside a box doesn't hit it). In the
+open nothing moves. `tools/tests/wallguard.js` stands each frame nose first into a facade at an angle,
+alongside one, and in the open, and checks that the gun is out of the wall and in view, that every round
+starts in the open and hits the wall, and that no arm moves in the open.

@@ -1282,6 +1282,8 @@ const spiderCtx = { player: P, camera };
 const shoulder = new V3(), armAim = new V3(), ARM_NEAR = 8;
 const HELD = { speed: 0, gait: 0, ground: 0 };
 const ZERO = new V3(), NO_THRUST = { main: 0, vern: 0, calf: 0, sole: 0 };
+// What the arms keep their guns out of (Mech.guardArms): buildings and the ground, not the spiders
+const wallAt = (o, d, max) => world.raycast(o, d, max, { targets: false });
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -1378,6 +1380,7 @@ function frame(now) {
     aim: [H[0].aim, H[1].aim], recoil: [H[0].recoil, H[1].recoil], reload: [H[0].reload, H[1].reload],
     shield: weapons.shieldUp, hasShield: !!(weapons.slots.leftHand && weapons.slots.leftHand.def.kind === 'shield'),
     thrust: parked ? NO_THRUST : (window.__mech && window.__mech.forceThrust) || P.thrust, time,
+    wall: mode === 'play' || mode === 'over' ? wallAt : null,
   });
   // Weapons (input only while playing), after the pose: rounds, beams and flashes leave the muzzle where it is drawn
   // this frame. A shot's kick shows from the next.

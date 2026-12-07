@@ -1,6 +1,7 @@
 import * as THREE from './three.js';
 import { gunModel } from './guns3d.js';
 import { W, WEAPON_SHEET, SKINS, chamferBox, frontPrism, cylZ, cylX, mesh, place, canvasTexture, addOutline, batchRigid } from './atlas.js';
+import { GUARD_RAISED } from './mech.js';
 
 const V3 = THREE.Vector3;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -11,6 +12,8 @@ const _p = new V3();
 const _d = new V3();
 const _t = new V3();
 const _q = new THREE.Quaternion();
+// A point-blank round (an arm swung up out of a wall) starts this far in front of the wall
+const POINT_BLANK_GAP = 0.4;
 
 // ---------------------------------------------------------------------------
 // Definitions
@@ -494,12 +497,32 @@ export class WeaponSystem {
 
   muzzleRay(s, aim, spread = 0) {
     const muz = s.model.muzzles[s.muzzleIdx++ % s.model.muzzles.length];
-    muz.getWorldPosition(_p);
-    _d.subVectors(aim.point, _p);
-    const fwd = _t.copy(FWD).applyQuaternion(muz.getWorldQuaternion(_q));
-    if (_d.lengthSq() < 4 || _d.normalize().dot(fwd) < 0.3) _d.copy(fwd);
+    const arm = s.slot.id === 'rightHand' ? 0 : s.slot.id === 'leftHand' ? 1 : -1;
+    if (arm >= 0 && this.mech.w.raise && this.mech.w.raise[arm] > GUARD_RAISED) this.pointBlank(arm, muz, aim);
+    else {
+      muz.getWorldPosition(_p);
+      _d.subVectors(aim.point, _p);
+      const fwd = _t.copy(FWD).applyQuaternion(muz.getWorldQuaternion(_q));
+      if (_d.lengthSq() < 4 || _d.normalize().dot(fwd) < 0.3) _d.copy(fwd);
+    }
     if (spread) _d.x += rand(-spread, spread), _d.y += rand(-spread, spread), _d.z += rand(-spread, spread);
     return { pos: _p.clone(), dir: _d.normalize().clone() };
+  }
+
+  /**
+   * Point-blank (into _p, _d): the arm is swung up out of a wall (Mech.guardArms), its barrel over the top of it, so
+   * the round leaves from just in front of whatever is between the shoulder and the aim point (that wall, mostly),
+   * on the line between them, no further out than the gun reaches. Fired from the muzzle it would go up the barrel
+   * into the sky, and a muzzle left in the wall would put it out the far side.
+   */
+  pointBlank(arm, muz, aim) {
+    const sh = this.mech.arms[arm].sh.getWorldPosition(_t);
+    const reach = muz.getWorldPosition(_p).distanceTo(sh);
+    _d.subVectors(aim.point, sh);
+    const far = _d.length();
+    _d.divideScalar(Math.max(far, 1e-6));
+    const hit = this.world.raycast(sh, _d, Math.min(far, reach + 1), { props: true });
+    _p.copy(sh).addScaledVector(_d, Math.max(0, Math.min(reach, (hit ? hit.dist : far) - POINT_BLANK_GAP)));
   }
 
   shoot(s, aim) {

@@ -201,6 +201,11 @@ const _up = new V3(0, 1, 0);
 // aimArms()
 const _ap = new V3(), _af = new V3(), _ad = new V3(), _as = new V3(), _at = new V3(), _ax = new V3(1, 0, 0);
 const _aq = new THREE.Quaternion(), _aq0 = new THREE.Quaternion(), _aqp = new THREE.Quaternion(), _aqi = new THREE.Quaternion(), _aqt = new THREE.Quaternion();
+// guardArms(): how far a gun is kept off a wall, the most an arm swings up to clear one, and from how far up the
+// weapons fire point-blank instead of from the muzzle (Weapons.muzzleRay)
+export const GUARD_PAD = 0.5, GUARD_MAX = 1.75, GUARD_RAISED = 0.1;
+const _gs = new V3(), _gh = new V3(), _gm = new V3(), _gx = new V3(), _gv = new V3(), _gw = new V3(), _go = new V3(), _gn = new V3();
+const _gk = new V3(), _gq = new THREE.Quaternion();
 
 export class Thruster {
   /**
@@ -442,8 +447,10 @@ export class Mech {
     this.mounts = {};
     // hold: how far each arm is up in a firing pose, aimed or at the flying ready (a frame's own posture on top of
     // animate() keeps those arms level by it)
-    this.w = { gait: 0, air: 0, dash: 0, crouch: 0, aim: [0, 0], hold: [0, 0], shield: 0, reload: [0, 0], recoil: [0, 0], kick: [0, 0], legYaw: 0, twist: 0 };
+    // raise: how far each arm is swung up to keep its gun out of a wall (guardArms)
+    this.w = { gait: 0, air: 0, dash: 0, crouch: 0, aim: [0, 0], hold: [0, 0], shield: 0, reload: [0, 0], recoil: [0, 0], kick: [0, 0], raise: [0, 0], legYaw: 0, twist: 0 };
     this.prevCos = 1;
+    this.guardAx = [new V3(1, 0, 0), new V3(1, 0, 0)];   // the line each arm swings up about (guardArms)
     // The aiming arms are solved onto the target last, after the whole pose including whatever a frame's own animate()
     // adds on top of this one (an upright stance, a dash lean): see finishArms()
     const animate = this.animate;
@@ -1305,15 +1312,108 @@ export class Mech {
         A.sh.quaternion.premultiply(_aq);
       }
     }
-    if (!kicked && !solved) return;
+    // Last, the guns are kept out of the walls (where the game gives a world to test them against)
+    const raised = st.wall ? this.guardArms(dt, st) : false;
+    if (!kicked && !solved && !raised) return;
     for (const A of this.arms) if (A.pauldron) A.pauldron.rotation.x = -A.sh.rotation.x * 0.4;
     if (this.afterArms) this.afterArms(dt, st);
     this.root.updateMatrixWorld(true);
     for (const pst of this.pistons) pst.update();
   }
 
-  /** Forget planted footholds, e.g. after the mech is moved */
-  resetFeet() { this.feet = null; }
+  /**
+   * Keep the guns out of the walls. A frame pressed up to a building (nose first, or at an angle) holds its gun inside
+   * it: aimed down the crosshair line (ARM_NEAR in main.js) or at the ready, the barrel is longer than the gap. With the
+   * pose final (aimed and kicked), each gun arm is tested against the world, st.wall(origin, unit dir, max) giving the
+   * first wall along a ray ({ dist, normal }, or null): from the shoulder to the hand and to the muzzle, and along the
+   * gun, each run on GUARD_PAD past its end. Where it is in a wall, the arm swings up at the shoulder about the wall's
+   * own level line by the least angle that clears it, up to GUARD_MAX: up and away from the wall, to a high ready by
+   * the head. Square to a wall that is a straight pitch up (the RECOIL_LIFT turn); at an angle to one it also brings
+   * the gun in, since the frame's shoulder can be closer to the wall than its hand is wide of the shoulder. Eased, quick
+   * up and slower down. While an arm is up the weapons fire point-blank (Weapons.muzzleRay). Returns whether any arm
+   * was moved.
+   */
+  guardArms(dt, st) {
+    const w = this.w;
+    let moved = false;
+    for (let i = 0; i < 2; i++) {
+      const A = this.arms[i], gun = A.mount.children[0], muz = gun && gun.userData.muzzle;
+      if (!muz || (i === 1 && st.hasShield)) { w.raise[i] = 0; continue; }
+      A.sh.parent.updateWorldMatrix(true, false);
+      A.sh.updateMatrixWorld(true);
+      _gs.setFromMatrixPosition(A.sh.matrixWorld);
+      _gh.setFromMatrixPosition(A.hand.matrixWorld).sub(_gs);
+      _gm.setFromMatrixPosition(muz.matrixWorld).sub(_gs);
+      const ax = this.guardAx[i];
+      // (the line is eased slowly: in a hole the gun has blown, the walls round it would swing it about)
+      const want = this.clearAngle(st.wall, muz, ax, w.raise[i] ? 1 - Math.exp(-4 * dt) : 1, st.bodyYaw || 0);
+      w.raise[i] = damp(w.raise[i], want, want > w.raise[i] ? 18 : 6, dt);
+      if (w.raise[i] < 1e-3) { w.raise[i] = 0; continue; }
+      A.sh.parent.getWorldQuaternion(_aqp);
+      _aq.setFromAxisAngle(ax, w.raise[i]).premultiply(_aqi.copy(_aqp).invert()).multiply(_aqp);
+      A.sh.quaternion.premultiply(_aq);
+      moved = true;
+    }
+    return moved;
+  }
+
+  /**
+   * The least swing (about ax, through the shoulder _gs) that takes the hand (_gh) and the muzzle (_gm, both from the
+   * shoulder) out of the walls: 0 in the clear. ax is eased (by k) toward the level line along the wall they are deepest
+   * in (or across the barrel, for a floor). If no swing clears them, the one that takes them furthest out, or 0 if none
+   * does much better than staying put.
+   */
+  clearAngle(wall, muz, ax, k, yaw) {
+    let deep = 0;
+    const past = (o, v) => {
+      const len = v.length();
+      if (len < 1e-3) return 0;
+      const h = wall(o, _gn.copy(v).divideScalar(len), len + GUARD_PAD);
+      if (!h) return 0;
+      const d = len + GUARD_PAD - h.dist;
+      if (d > deep) { deep = d; _gk.copy(h.normal); }
+      return d;
+    };
+    const into = (th) => {
+      _gq.setFromAxisAngle(ax, th);
+      _gv.copy(_gh).applyQuaternion(_gq);
+      _gw.copy(_gm).applyQuaternion(_gq);
+      const h = past(_gs, _gv), m = past(_gs, _gw);
+      // Along the gun from the hand (only from a hand in the clear: a ray from inside a wall goes through it)
+      return h + m + (h ? 0 : past(_go.copy(_gs).add(_gv), _gw.sub(_gv)));
+    };
+    const at0 = into(0);
+    if (!at0) return 0;
+    // Up and away from that wall: the level line along it. Into a floor or a ledge's top, up off the barrel's line
+    _gx.copy(_gk).setY(0);
+    if (_gx.lengthSq() > 0.09) _gx.negate();
+    else {
+      _gx.set(0, 0, 1).transformDirection(muz.matrixWorld).setY(0);
+      if (_gx.lengthSq() < 0.04) _gx.set(Math.sin(yaw), 0, Math.cos(yaw));
+    }
+    _gx.cross(_up).normalize();
+    if (ax.dot(_gx) < 0) ax.copy(_gx); else ax.lerp(_gx, k).normalize();
+    const N = 8;
+    let lo = 0, hi = -1, best = 0, bestIn = at0;
+    for (let n = 1; n <= N; n++) {
+      const th = (GUARD_MAX * n) / N, d = into(th);
+      if (!d) { hi = th; break; }
+      lo = th;
+      if (d < bestIn) { bestIn = d; best = th; }
+    }
+    if (hi < 0) return bestIn < at0 - 0.3 ? best : 0;
+    for (let n = 0; n < 3; n++) {
+      const mid = (lo + hi) / 2;
+      if (into(mid)) lo = mid; else hi = mid;
+    }
+    return hi;
+  }
+
+  /** Forget where it stood (the planted footholds, and any wall its arms were kept out of), e.g. after the mech is moved */
+  resetFeet() {
+    this.feet = null;
+    this.w.raise[0] = this.w.raise[1] = 0;
+  }
 
   footWorld(i, out) {
     return this.legs[i].ankle.getWorldPosition(out);
