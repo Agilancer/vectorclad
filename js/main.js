@@ -1252,7 +1252,8 @@ function updateCamera(dt, speed) {
     cam.fov = cam.free.fov || cam.fov;
     fadeT = 0;
   }
-  cam.fade = damp(cam.fade, fadeT, 10, dt);
+  // On quickly, off slowly: running past an alley mouth (the side ray finding no wall for a moment) can't strobe it
+  cam.fade = damp(cam.fade, fadeT, fadeT > cam.fade ? 10 : 2, dt);
   // On portrait screens, widen the vertical FOV so the view is never narrower than it is tall;
   // otherwise an upright tablet crops the mech off the side of the screen.
   camera.fov = camera.aspect < 1 ? 2 * Math.atan(Math.tan(cam.fov * Math.PI / 360) / camera.aspect) * 180 / Math.PI : cam.fov;
