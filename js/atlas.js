@@ -4,6 +4,7 @@ import { PIECES } from './pieces.js';
 import { ATLASES } from './cityTiles.js';
 import './kitTiles.js'; // adds the facade, storefront, roof, tree and car pages to ATLASES
 import './billboards.js'; // adds the billboard ads page to ATLASES
+import { atlasUrl, releaseAfterUpload } from './device.js';
 
 export { B, W, BODY_SHEET, WEAPON_SHEET } from './regions.js';
 
@@ -16,14 +17,20 @@ export async function loadTextures(renderer, onProgress) {
   manager.onProgress = (_url, loaded, total) => onProgress && onProgress(loaded / total);
   const loader = new THREE.TextureLoader(manager);
   const cityKeys = Object.keys(ATLASES);
+  // The big sheets come at half size on a phone or tablet (js/device.js), the full ones if those are missing.
+  // Their cells are still laid out by the full sheets' pixel sizes (ATLASES[k].w/h): UVs are fractions of the sheet.
+  const sheet = (url) => {
+    const small = atlasUrl(url);
+    return small === url ? loader.loadAsync(url) : loader.loadAsync(small).catch(() => loader.loadAsync(url));
+  };
   const [body, weapons, spider, spiderGlow, ceiling, ceilingGlow, ...cityList] = await Promise.all([
     loader.loadAsync('textures/body.jpg'),
     loader.loadAsync('textures/weapons.jpg'),
     loader.loadAsync('textures/spider.jpg'),
     loader.loadAsync('textures/spider-glow.jpg'),
-    loader.loadAsync('textures/ceiling.jpg'),
-    loader.loadAsync('textures/ceiling-glow.jpg'),
-    ...cityKeys.map((k) => loader.loadAsync(ATLASES[k].url)),
+    sheet('textures/ceiling.jpg'),
+    sheet('textures/ceiling-glow.jpg'),
+    ...cityKeys.map((k) => sheet(ATLASES[k].url)),
   ]);
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   for (const t of [body, weapons, spider, spiderGlow, ceiling, ceilingGlow, ...cityList]) {
@@ -31,6 +38,8 @@ export async function loadTextures(renderer, onProgress) {
     t.anisotropy = aniso;
     t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   }
+  // On a phone, the sheets' decoded pixels go once they're on the GPU (nothing uploads them twice)
+  for (const t of [ceiling, ceilingGlow, ...cityList]) releaseAfterUpload(t);
   body.userData.sheet = BODY_SHEET;
   weapons.userData.sheet = WEAPON_SHEET;
   const city = {};

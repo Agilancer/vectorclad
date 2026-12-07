@@ -209,7 +209,8 @@ export class Destruction {
       const geo = new THREE.BufferGeometry();
       for (const name in mesh.geometry.attributes) {
         const A = mesh.geometry.attributes[name];
-        geo.setAttribute(name, new THREE.BufferAttribute(new Float32Array(A.itemSize * 3), A.itemSize));
+        const n = name === 'normal' ? 3 : A.itemSize; // the city packs its normals in 4 bytes; a skin has 3 floats
+        geo.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * 3), n));
       }
       geo.setAttribute('aBack', new THREE.BufferAttribute(new Float32Array(9), 3));
       const m = new THREE.Mesh(geo, skinMaterial(src, U));

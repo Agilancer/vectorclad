@@ -299,7 +299,7 @@ The hangar's **Graphics** setting picks how each frame is drawn (`js/post.js`):
 | **Low** | The scene straight to the screen. Phones and tablets start here. |
 | **High** | Bloom on everything that glows, heat shimmer round it, glare round the sun, a light grade and vignette, and red closing in from the edges as the mech is hit |
 | **Ultra** | High, plus ambient occlusion, god rays and a sun shadow map twice as sharp |
-| **Auto** | Ultra to begin with, then a setting lower whenever play stays under about 45 frames a second for four seconds. The default on desktop. |
+| **Auto** | Ultra to begin with (High on a phone or tablet), then a setting lower whenever play stays under about 45 frames a second for four seconds. The default on desktop. |
 
 - **The same picture underneath.** High and Ultra draw the scene into an offscreen target
   exactly as Low draws it onto the canvas: tone-mapped and sRGB-encoded in the shaders (three
@@ -317,6 +317,36 @@ The hangar's **Graphics** setting picks how each frame is drawn (`js/post.js`):
   from the sun, and ambient occlusion samples a hemisphere round each pixel at half
   resolution, with normals rebuilt from depth and a blur that keeps to surfaces at the same
   depth. Neither draws the scene again.
+
+### Phones and tablets: a memory budget
+
+iOS (and Android, less strictly) kills a tab that holds too much memory and reloads it, which is
+what a phone did a few seconds into the game: the textures alone came to over 600 MB once
+uploaded, the city's vertex buffers to 150 MB more. On a touchscreen, or a desktop that reports
+2 GB or less, `js/device.js` keeps the game to a budget (on an emulated phone, about 310 MB of GPU
+memory, down from 790):
+
+- **Half-size atlases.** The city, kit, tree, car, billboard and ceiling sheets load from
+  `textures/mobile/`, half the size each way (`tools/build_mobile_textures.py`: run it again
+  whenever an atlas is rebuilt). UVs are fractions of the sheet, so the cells are still laid
+  out by the full sheets' pixel sizes. A phone downloads 8 MB of them instead of 27.
+- **Images let go once uploaded.** The sheets' decoded pixels are dropped once they are on the
+  GPU, since nothing uploads them again. If the WebGL context is ever lost, the page reloads.
+- **Model textures to 1K.** A GLB's color map (guns, Tripo frames, the pilot) is drawn down to
+  1024 at most, its normal, roughness and glow maps to 512; the vehicles' sheets to 640.
+- **Smaller targets.** The sun's shadow map is half the size (2048 on Ultra, 1024 below), and
+  the High and Ultra scene target takes 2 MSAA samples rather than 4.
+- **The title screen's context goes** as soon as it fades (`forceContextLoss`), not whenever
+  the browser gets round to collecting it.
+
+On every device, the city's vertices are packed (`Buf.geometry()` in `js/city.js`): normals
+in 4 signed bytes, atlas cells in 16-bit fractions, every stride a multiple of 4 bytes so Metal
+doesn't widen a copy, and the props' unit shapes are welded (a cylinder's seam and the centre
+point it repeats for each slice of a cap are one vertex), about a fifth fewer. Code reading
+those attributes back (`extractSkin()` in `js/destruct/skin.js`) goes through the attribute's
+getters, never the raw arrays. One walk of the scene a frame now both takes empty instanced
+meshes off the camera's layer and tags what glows for the glow pass. A song that has played
+gives its download back.
 
 On every setting:
 
@@ -1165,6 +1195,7 @@ in the hangar settings.
 | `js/boot.js` | Entry point: downloads the title theme, then loads the title screen and the game |
 | `js/input.js` | Keyboard, pointer lock and touch controls |
 | `js/ui.js` | HUD (armor, hostiles, damage indicators), the summon menu, frame select cards and hangar menu |
+| `js/device.js` | What the device can hold: phones and low-memory devices get the half-size atlases, smaller model textures, shadow map and MSAA |
 | `js/main.js` | Renderer, world scale, player physics and armor, frame swaps, the screens from intro to drop, camera (and the insertion's), game loop, game over |
 | `js/title/title.js` | Title screen: tap/click/key to start, fade out, portrait handling |
 | `js/title/logo.js` | Live 3D VECTORCLAD logo (from the brand kit) |

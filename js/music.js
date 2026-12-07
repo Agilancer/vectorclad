@@ -122,7 +122,14 @@ class Music {
 
   advance() {
     this.upNext();
+    const prev = this.song;
     this.play(this.queue.shift());
+    // A song that has played gives its download back (it comes again next time round); the title theme stays
+    if (prev !== TITLE && prev !== this.song && this.ready.has(prev)) {
+      URL.revokeObjectURL(this.ready.get(prev));
+      this.ready.delete(prev);
+      this.downloads.delete(prev);
+    }
   }
 
   // Plays or pauses to match: started, switched on in the hangar, and the page in view.

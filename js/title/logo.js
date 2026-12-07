@@ -562,6 +562,8 @@ export function createVectorcladLogo(canvas, options = {}) {
       envTex.dispose();
       composer.dispose && composer.dispose();
       renderer.dispose();
+      // Hand the GPU memory back now, not whenever the context is collected: on a phone the game needs it
+      renderer.forceContextLoss();
     }
   };
   if (!opts.paused) api.play();

@@ -1,3 +1,5 @@
+import{fitTexture,lowMemory}from'../../js/device.js';
+const VEHICLE_TEX_MAX=lowMemory?640:8192;
 // Shared textures also work when the game's Fleet copies these materials to InstancedMesh.
 const caches=new WeakMap();
 function textures(T){
@@ -7,6 +9,7 @@ function textures(T){
   const c=document.createElement('canvas');c.width=c.height=1;const ctx=c.getContext('2d');ctx.fillStyle='rgb(0,165,50)';ctx.fillRect(0,0,1,1);
   const orm=new T.CanvasTexture(c);orm.wrapS=orm.wrapT=T.RepeatWrapping;
   const map=loader.load(new URL(kind+'-armor.png',base).href,tex=>{
+   fitTexture(tex,VEHICLE_TEX_MAX);// half size on a phone (js/device.js)
    c.width=tex.image.width;c.height=tex.image.height;ctx.drawImage(tex.image,0,0);
    const data=ctx.getImageData(0,0,c.width,c.height),p=data.data;
    for(let i=0;i<p.length;i+=4){const gold=p[i]>p[i+1]*1.08&&p[i+1]>p[i+2]*1.18&&p[i]>65;p[i]=0;p[i+1]=gold?58:170;p[i+2]=gold?245:50;}
@@ -14,7 +17,7 @@ function textures(T){
   });
   map.colorSpace=T.SRGBColorSpace;map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=8;map.userData.sharedVehicleTexture=true;out[kind]={map,orm};
  }
- out.rotor=loader.load(new URL('wing-rotor.png',base).href);out.rotor.colorSpace=T.SRGBColorSpace;out.rotor.userData.sharedVehicleTexture=true;
+ out.rotor=loader.load(new URL('wing-rotor.png',base).href,t=>fitTexture(t,VEHICLE_TEX_MAX));out.rotor.colorSpace=T.SRGBColorSpace;out.rotor.userData.sharedVehicleTexture=true;
  caches.set(T,out);return out;
 }
 export function finishVehicle(T,root,kind){
